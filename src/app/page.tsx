@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MissionResult } from "@/components/GameCanvas";
 import {
   buyRifle,
+  unlockAllArmory,
   buyUpgrade,
   dailyContract,
   defaultArmory,
@@ -171,6 +172,12 @@ export default function Home() {
             <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-2 text-xl font-black text-amber-300">
               {armory.credits.toLocaleString("fr-FR")} DH
             </div>
+            <button
+              onClick={() => update(unlockAllArmory(armory))}
+              className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-black text-emerald-300"
+            >
+              وضع التجربة (999,999 DH + فتح الكل)
+            </button>
             <div className="flex overflow-hidden rounded-xl border border-white/10 text-xs font-bold">
               {(["Ultra", "High", "Medium"] as Quality[]).map((q) => (
                 <button key={q} onClick={() => setQ(q)} className={`px-2 py-2 ${quality === q ? "bg-red-600" : "bg-white/5"}`}>

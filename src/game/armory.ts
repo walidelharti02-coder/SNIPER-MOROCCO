@@ -133,6 +133,18 @@ export function saveArmory(s: ArmoryState) {
   }
 }
 
+/** test mode: 999,999 DH, every rifle, every upgrade maxed, every chapter cleared */
+export function unlockAllArmory(s: ArmoryState): ArmoryState {
+  return {
+    ...s,
+    credits: 999_999,
+    owned: Object.keys(RIFLES) as RifleId[],
+    equipped: "sahara",
+    upgrades: Object.fromEntries(Object.entries(UPGRADES).map(([k, u]) => [k, u.max])) as ArmoryState["upgrades"],
+    completed: ["tangier", "atlas", "merzouga", "casablanca", "toubkal"],
+  };
+}
+
 export function buyRifle(s: ArmoryState, id: RifleId): ArmoryState | null {
   const r = RIFLES[id];
   if (s.owned.includes(id) || s.credits < r.price) return null;
