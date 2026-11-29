@@ -141,7 +141,7 @@ export function unlockAllArmory(s: ArmoryState): ArmoryState {
     owned: Object.keys(RIFLES) as RifleId[],
     equipped: "sahara",
     upgrades: Object.fromEntries(Object.entries(UPGRADES).map(([k, u]) => [k, u.max])) as ArmoryState["upgrades"],
-    completed: ["tangier", "atlas", "merzouga", "casablanca", "toubkal"],
+    completed: ["tangier", "atlas", "merzouga", "casablanca", "toubkal", "fes", "tangier_raid"],
   };
 }
 

@@ -26,9 +26,13 @@ export interface HdriResult {
   horizon: THREE.Color;
 }
 
+/** missions that share a sky with another chapter */
+const HDRI_FILE: Partial<Record<MissionId, MissionId>> = { fes: "merzouga", tangier_raid: "tangier" };
+const hdriUrl = (id: MissionId, res: "1k" | "2k") => `/assets/hdri/${HDRI_FILE[id] ?? id}_${res}.hdr`;
+
 export async function loadHDRI(mission: MissionId, res: "1k" | "2k"): Promise<HdriResult | null> {
   try {
-    const tex = await new HDRLoader().loadAsync(`/assets/hdri/${mission}_${res}.hdr`);
+    const tex = await new HDRLoader().loadAsync(hdriUrl(mission, res));
     tex.mapping = THREE.EquirectangularReflectionMapping;
     const { width: w, height: h, data } = tex.image as { width: number; height: number; data: Uint16Array | Float32Array };
     const half = data instanceof Uint16Array;
@@ -241,6 +245,8 @@ const MISSION_TEXTURES: Record<MissionId, PbrName[]> = {
   merzouga: ["aerial_sand", "patterned_clay_plaster"],
   casablanca: ["asphalt_02", "brushed_concrete"],
   toubkal: ["snow_02", "aerial_rocks_02", "brushed_concrete"],
+  fes: ["patterned_clay_plaster", "aerial_rocks_02"],
+  tangier_raid: ["brushed_concrete", "corrugated_iron_02"],
 };
 
 const MISSION_PROPS: Record<MissionId, PropName[]> = {
@@ -249,6 +255,8 @@ const MISSION_PROPS: Record<MissionId, PropName[]> = {
   merzouga: ["barrel_03", "namaqualand_boulder_02"],
   casablanca: ["concrete_road_barrier"],
   toubkal: ["barrel_03", "wooden_military_crate", "concrete_road_barrier", "namaqualand_boulder_02", "portable_searchlight"],
+  fes: ["barrel_03", "wooden_military_crate"],
+  tangier_raid: ["barrel_03", "wooden_military_crate", "concrete_road_barrier"],
 };
 
 function propFiles(name: PropName): string[] {
@@ -258,11 +266,11 @@ function propFiles(name: PropName): string[] {
 
 /** every file one mission needs — downloaded on demand, never at menu load */
 export function missionManifest(id: MissionId, res: "1k" | "2k"): string[] {
-  const urls = [`/assets/hdri/${id}_${res}.hdr`];
+  const urls = [hdriUrl(id, res)];
   for (const t of MISSION_TEXTURES[id]) urls.push(`/assets/textures/${t}/diff.jpg`, `/assets/textures/${t}/nor.jpg`, `/assets/textures/${t}/rough.jpg`);
   for (const p of MISSION_PROPS[id]) urls.push(...propFiles(p));
   urls.push(...RIFLE_FILES);
-  if (id === "tangier") urls.push("/assets/water/waternormals.jpg");
+  if (id === "tangier" || id === "tangier_raid") urls.push("/assets/water/waternormals.jpg");
   return urls;
 }
 

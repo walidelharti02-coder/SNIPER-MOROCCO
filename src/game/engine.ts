@@ -17,7 +17,11 @@ import { VISION_INDEX, VISION_UNIFORMS } from "./graphics/vision";
 import { WeatherSystem } from "./graphics/weather";
 import { clamp, damp } from "./math";
 import { missionById, type MissionDef } from "./missions/missions";
-import { createScenario, type Scenario } from "./missions/scenarios";
+import type { Scenario } from "./missions/scenarios";
+import { buildScenario } from "./missions/index";
+import { Tracers } from "./effects/tracers";
+import { GUNS, gunDamage, type GunDef, type WeaponClass } from "./weapons/guns";
+import { GunView } from "./weapons/gunView";
 import { QUALITY, type HitInfo, type MissionId, type ObjectiveView, type Quality, type VisionMode } from "./types";
 import { RifleView } from "./weapons/rifleFactory";
 import { GUARD_GLB, loadGLB, WEAPON_GLB } from "./assets/glbLoader";
@@ -64,6 +68,75 @@ export interface HudState {
   quality: Quality;
   drawCalls: number;
   earned: number;
+  // ---- multi-role combat
+  mode: "sniper" | "assault";
+  weapon: WeaponClass;
+  weapons: WeaponClass[];
+  ammo: { mag: number; reserve: number; size: number } | null;
+  reloading: boolean;
+  ads: boolean;
+  health: number;
+  damage: number;
+  /** screen-space angle of the last hit (0 = ahead, +right) */
+  damageDir: number | null;
+  inCover: boolean;
+  moving: boolean;
+  position: number;
+  positions: number;
+  canAdvance: boolean;
+  nextLabel: string | null;
+  zoneLeft: number;
+  hitTick: { id: number; kill: boolean; head: boolean } | null;
+  /** teammate pings: screen px */
+  marks: { x: number; y: number; d: number; alerted: boolean }[];
+  team: { engage: number; supply: number };
+}
+
+/** what happened, for the AI teammate (voice) */
+export interface TeamEvent {
+  type:
+    | "start"
+    | "kill"
+    | "headshot"
+    | "longshot"
+    | "hurt"
+    | "critical"
+    | "reload"
+    | "empty"
+    | "zone-clear"
+    | "advance"
+    | "contact"
+    | "vehicle"
+    | "teammate-kill"
+    | "hostage"
+    | "success"
+    | "failed";
+  /** short English description with numbers, for the model */
+  detail: string;
+  priority: number;
+}
+
+export interface Situation {
+  mission: string;
+  place: string;
+  mode: string;
+  phase: Phase;
+  timeLeftSec: number;
+  health: number;
+  weapon: string;
+  ammo: string;
+  inCover: boolean;
+  position: string;
+  canAdvance: boolean;
+  nextPosition: string | null;
+  enemiesLeftHere: number;
+  enemiesLeftTotal: number;
+  objectives: string[];
+  contacts: { clock: number; distanceM: number; where: string; alerted: boolean; peeking: boolean }[];
+  wind: string;
+  zoom: number;
+  vision: VisionMode;
+  teammate: { engageReady: boolean; resupplyReady: boolean };
 }
 
 export interface EngineOptions {
@@ -72,9 +145,12 @@ export interface EngineOptions {
   quality: Quality;
   audio: TacticalAudio;
   onHud: (s: HudState) => void;
+  onTeamEvent?: (e: TeamEvent) => void;
 }
 
 const BASE_FOV = 62;
+const TEAM_ENGAGE_CD = 14;
+const TEAM_SUPPLY_CD = 40;
 
 /** per-mission HDRI exposure matching (background / IBL / fog blend) */
 const HDRI_LOOK: Record<MissionId, { background: number; environment: number; fogBlend: number }> = {
@@ -83,10 +159,12 @@ const HDRI_LOOK: Record<MissionId, { background: number; environment: number; fo
   merzouga: { background: 0.8, environment: 0.75, fogBlend: 0.35 },
   casablanca: { background: 0.4, environment: 0.3, fogBlend: 0.12 },
   toubkal: { background: 0.07, environment: 0.05, fogBlend: 0 },
+  fes: { background: 0.75, environment: 1.05, fogBlend: 0.4 },
+  tangier_raid: { background: 0.35, environment: 0.28, fogBlend: 0.12 },
 };
 
 /** bloom strength per mission: moody night port, bright desert sun */
-const BLOOM: Record<MissionId, number> = { tangier: 0.22, atlas: 0.35, merzouga: 0.6, casablanca: 0.4, toubkal: 0.45 };
+const BLOOM: Record<MissionId, number> = { tangier: 0.22, atlas: 0.35, merzouga: 0.6, casablanca: 0.4, toubkal: 0.45, fes: 0.5, tangier_raid: 0.26 };
 /** "كتم النفس" slows the world */
 export const HOLD_BREATH_SCALE = 0.45;
 
@@ -155,12 +233,51 @@ export class AtlasHawkEngine {
   private drawCalls = 0;
   private tmp = new THREE.Vector3();
 
+  // ---- multi-role combat state
+  private mode: "sniper" | "assault";
+  private weapons: WeaponClass[];
+  private weapon: WeaponClass;
+  private gunViews: Partial<Record<GunDef["cls"], GunView>> = {};
+  private ammo: Record<GunDef["cls"], { mag: number; reserve: number }>;
+  private shotMeta = new WeakMap<Projectile, GunDef>();
+  private triggerDown = false;
+  private ads = false;
+  private reloadT = 0;
+  private sinceShot = 9;
+  private recoilAcc = 0;
+  private health = 100;
+  private sinceHurt = 9;
+  private damageFlash = 0;
+  private damageDir: number | null = null;
+  private crouched = false;
+  private crouchAmt = 0;
+  private posIndex = 0;
+  private move: { from: THREE.Vector3; to: THREE.Vector3; t: number; dur: number } | null = null;
+  private foes = new Map<Guard, { cd: number; burst: number; bt: number }>();
+  private tracers = new Tracers(48);
+  private flashTex: THREE.Texture;
+  private hitTick: HudState["hitTick"] = null;
+  private hitTickT = 0;
+  private teamEngageCd = 4;
+  private teamSupplyCd = 0;
+  private teamShot: { g: Guard; t: number } | null = null;
+  private markUntil = 0;
+  private marked: Guard[] = [];
+  private onTeamEvent?: (e: TeamEvent) => void;
+  private contactTold = false;
+  private hurtTold = 0;
+
   constructor(canvas: HTMLCanvasElement, opts: EngineOptions) {
     this.def = missionById(opts.missionId);
     this.audio = opts.audio;
     this.onHud = opts.onHud;
     this.quality = opts.quality;
     this.loadout = loadoutFor(opts.armory);
+    this.onTeamEvent = opts.onTeamEvent;
+    this.mode = this.def.mode ?? "sniper";
+    this.weapons = this.def.weapons ?? ["sniper"];
+    this.weapon = this.weapons[0];
+    this.ammo = { ar: { mag: GUNS.ar.mag, reserve: GUNS.ar.reserve }, smg: { mag: GUNS.smg.mag, reserve: GUNS.smg.reserve } };
     const q = QUALITY[opts.quality];
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -182,13 +299,15 @@ export class AtlasHawkEngine {
     this.windBase.set(Math.cos(rad), 0, -Math.sin(rad)).multiplyScalar(w.speed);
     this.wind.copy(this.windBase);
 
-    this.sniper.set(this.def.sniper.x, this.def.sniper.y, this.def.sniper.z);
+    const p0 = this.def.positions?.[0];
+    if (p0) this.sniper.set(p0.x, p0.y, p0.z);
+    else this.sniper.set(this.def.sniper.x, this.def.sniper.y, this.def.sniper.z);
     this.guards = new GuardSystem(24, this.sniper);
     this.scene.add(this.guards.group);
     this.fx = new FX(radialSprite("rgba(255,255,255,1)", "rgba(255,220,180,0.6)"), radialSprite("rgba(255,255,255,0.9)", "rgba(220,220,220,0.35)"));
     this.scene.add(this.fx.group);
 
-    this.scenario = createScenario(this.def.id, {
+    this.scenario = buildScenario(this.def.id, {
       scene: this.scene,
       world: this.world,
       guards: this.guards,
@@ -206,7 +325,9 @@ export class AtlasHawkEngine {
 
     this.bulletCam = new BulletCam(this.sky.envTexture);
     this.scene.add(this.bulletCam.group);
-    this.rifle = new RifleView(this.loadout.rifle.id, this.sky.envTexture, flashSprite());
+    this.flashTex = flashSprite();
+    this.rifle = new RifleView(this.loadout.rifle.id, this.sky.envTexture, this.flashTex);
+    this.scene.add(this.tracers.lines);
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.rifle.scene, this.rifle.camera, { samples: q.msaa, bloom: q.bloom });
     this.post.bloomStrength = BLOOM[this.def.id];
     applyGrade(this.post.material, GRADES[this.def.id]);
@@ -222,6 +343,8 @@ export class AtlasHawkEngine {
     const windAmb = this.def.weather === "wind" || this.def.weather === "sandstorm" ? 1 : 0.3;
     this.audio.setAmbience(rain, windAmb);
     this.showToast(`${this.def.titleAr}`);
+    if (this.weapon !== "sniper") this.equip(this.weapon, true);
+    this.teamEvent("start", `Mission start: ${this.def.titleFr}. ${this.mode === "assault" ? `Assault, ${this.def.positions?.length ?? 1} cover points, enemies shoot back.` : "Sniper overwatch."} Weapon: ${this.weaponName()}.`, 3);
 
     // optional GLB upgrades (procedural PBR fallbacks are already on screen)
     void loadGLB(WEAPON_GLB[this.loadout.rifle.id], { size: this.loadout.rifle.id === "sahara" ? 1.45 : 1.25, fit: "length", kind: "weapon", heat: 0.3 }).then((m) => {
@@ -290,6 +413,8 @@ export class AtlasHawkEngine {
     this.guards.dispose();
     this.fx.dispose();
     this.bulletCam.dispose();
+    Object.values(this.gunViews).forEach((g) => g?.dispose());
+    this.tracers.dispose();
     this.rifle.dispose();
     this.weather.dispose();
     this.sky.dispose();
@@ -322,10 +447,23 @@ export class AtlasHawkEngine {
   }
 
   cycleZoom(dir = 1) {
+    if (this.weapon !== "sniper") {
+      this.setAds(!this.ads);
+      return;
+    }
     this.setZoomIndex(this.zoomIndex + dir);
   }
 
+  /** aim down sights (assault weapons) */
+  setAds(on: boolean) {
+    if (this.weapon === "sniper" || this.move) return;
+    if (on !== this.ads) this.audio.ui("zoom");
+    this.ads = on;
+    if (on) this.crouched = false;
+  }
+
   holdBreath(on: boolean) {
+    if (this.weapon !== "sniper") return;
     if (on && (this.exhausted > 0 || this.breath < 0.08)) return;
     if (on && !this.holding) this.audio.breathIn();
     this.holding = on;
@@ -351,6 +489,370 @@ export class AtlasHawkEngine {
     this.resize(this.width, this.height);
   }
 
+  // ===================================================== multi-role controls
+
+  private gunDef(): GunDef | null {
+    return this.weapon === "sniper" ? null : GUNS[this.weapon];
+  }
+
+  private weaponName(w = this.weapon) {
+    return w === "sniper" ? this.loadout.rifle.name : GUNS[w].name;
+  }
+
+  private equip(w: WeaponClass, silent = false) {
+    this.weapon = w;
+    this.ads = false;
+    this.triggerDown = false;
+    this.reloadT = 0;
+    this.zoomIndex = 0;
+    this.holding = false;
+    for (const [cls, v] of Object.entries(this.gunViews)) v?.setActive(cls === w);
+    if (w === "sniper") this.rifle.setHidden(false);
+    else {
+      this.rifle.setHidden(true);
+      let v = this.gunViews[w];
+      if (!v) {
+        v = new GunView(GUNS[w], this.rifle.camera, this.flashTex);
+        this.gunViews[w] = v;
+      }
+      v.setActive(true);
+    }
+    this.cooldown = 0.45;
+    if (!silent) {
+      this.audio.ui("select");
+      this.showToast(`🔁 ${this.weaponName()}`);
+    }
+  }
+
+  switchWeapon(to?: WeaponClass) {
+    if (this.phase !== "playing" || this.bulletCam.active) return;
+    const next = to ?? this.weapons[(this.weapons.indexOf(this.weapon) + 1) % this.weapons.length];
+    if (!this.weapons.includes(next) || next === this.weapon) return;
+    this.equip(next);
+  }
+
+  /** hold-to-fire for automatic weapons (sniper fires on press) */
+  trigger(down: boolean) {
+    this.triggerDown = down;
+    if (down && this.weapon === "sniper") this.fire();
+    else if (down) this.fireGun();
+  }
+
+  reload() {
+    const g = this.gunDef();
+    if (!g || this.reloadT > 0) return;
+    const a = this.ammo[g.cls];
+    if (a.mag >= g.mag || a.reserve <= 0) return;
+    this.reloadT = g.reload;
+    this.ads = false;
+    this.gunViews[g.cls]?.reload(g.reload);
+    this.audio.reload(g.reload);
+    this.teamEvent("reload", `Player reloading ${g.name} (${a.reserve} rounds in reserve).`, 1);
+  }
+
+  toggleCover() {
+    if (this.mode !== "assault" || this.move) return;
+    this.crouched = !this.crouched;
+    if (this.crouched) this.ads = false;
+  }
+
+  private zoneAlive(z: number) {
+    let n = 0;
+    for (const g of this.guards.guards) if (g.alive && g.zone === z && g.tag !== "hostage" && !g.attach) n++;
+    return n;
+  }
+
+  /** push to the next cover point once the current zone is clear */
+  advance(): boolean {
+    const ps = this.def.positions;
+    if (!ps || this.move || this.phase !== "playing" || this.posIndex >= ps.length - 1) return false;
+    const left = this.zoneAlive(this.posIndex);
+    if (left > 0) {
+      this.showToast(`⛔ باقي ${left} فهاد المنطقة`);
+      return false;
+    }
+    const to = ps[this.posIndex + 1];
+    const from = this.sniper.clone();
+    const dest = new THREE.Vector3(to.x, to.y, to.z);
+    this.move = { from, to: dest, t: 0, dur: clamp(from.distanceTo(dest) / 9, 1.6, 5) };
+    this.crouched = false;
+    this.ads = false;
+    this.holding = false;
+    this.zoomIndex = 0;
+    this.showToast(`🏃 تقدّم ← ${to.label}`);
+    return true;
+  }
+
+  private arrive() {
+    const ps = this.def.positions;
+    if (!ps || !this.move) return;
+    this.sniper.copy(this.move.to);
+    this.move = null;
+    this.posIndex++;
+    this.guards.setTarget(this.sniper);
+    // the zone ahead reacts to the breach
+    for (const g of this.guards.guards) if (g.alive && g.tag !== "hostage" && g.zone === this.posIndex) this.guards.setAlerted(g, this.sniper);
+    this.scenario.onEvent("advance", this.posIndex);
+    this.crouched = true;
+    const lbl = ps[this.posIndex].label;
+    this.showToast(`📍 ${lbl}`);
+    this.teamEvent("advance", `Player reached cover point ${this.posIndex + 1}/${ps.length}: "${lbl}". ${this.zoneAlive(this.posIndex)} hostiles in this zone, now alerted.`, 3);
+  }
+
+  private eye(out = new THREE.Vector3()) {
+    return out.copy(this.sniper).setY(this.sniper.y - this.crouchAmt * 0.78);
+  }
+
+  private fireGun() {
+    const g = this.gunDef();
+    if (!g || this.phase !== "playing" || this.bulletCam.active || this.cooldown > 0 || this.reloadT > 0 || this.move) return;
+    const a = this.ammo[g.cls];
+    if (a.mag <= 0) {
+      this.cooldown = 0.25;
+      if (a.reserve > 0) this.reload();
+      else {
+        this.audio.dryFire();
+        this.teamEvent("empty", `Player is OUT of ammo for ${g.name}.`, 3);
+      }
+      return;
+    }
+    a.mag--;
+    this.cooldown = 60 / g.rpm;
+    this.sinceShot = 0;
+    this.crouched = false;
+    this.stats.shots++;
+    const sight = this.sightDir(new THREE.Vector3());
+    const spread = ((this.ads ? g.adsSpread : g.hipSpread) / 1000) * (this.crouchAmt > 0.3 ? 1.3 : 1);
+    const r = Math.sqrt(Math.random()) * spread;
+    const th = Math.random() * Math.PI * 2;
+    const up = Math.abs(sight.y) > 0.98 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(sight, up).normalize();
+    const up2 = new THREE.Vector3().crossVectors(right, sight);
+    const dir = sight.clone().addScaledVector(right, Math.cos(th) * r).addScaledVector(up2, Math.sin(th) * r).normalize();
+    const eye = this.eye(new THREE.Vector3());
+    const origin = eye.clone().addScaledVector(dir, 0.6);
+    const p = new Projectile(origin, dir, g.ballistic, this.wind.clone().multiplyScalar(0.2), 700);
+    this.projectiles.push(p);
+    this.shotMeta.set(p, g);
+    // recoil climb (recovers when the trigger is released)
+    const k = this.ads ? 0.7 : 1;
+    this.pitch += g.recoil.v * k;
+    this.yaw += (Math.random() - 0.45) * 2 * g.recoil.h * k;
+    this.recoilAcc += g.recoil.v * k;
+    this.gunViews[g.cls]?.fire();
+    this.audio.gun(g.cls);
+    if (this.stats.shots % 2 === 0) {
+      const muzzle = eye.clone().addScaledVector(right, this.ads ? 0.02 : 0.14).addScaledVector(up2, this.ads ? -0.06 : -0.12).addScaledVector(dir, 0.9);
+      this.tracers.fire(muzzle, eye.clone().addScaledVector(dir, 220), "#ffd08a", 900);
+    }
+    this.guards.emitNoise(this.sniper, 140 * (1 - g.suppression), 2, this.sniper);
+    if (a.mag === 0 && a.reserve > 0) this.reload();
+  }
+
+  // ===================================================== AI teammate ("صقر 2")
+
+  private teamEvent(type: TeamEvent["type"], detail: string, priority: number) {
+    this.onTeamEvent?.({ type, detail, priority });
+  }
+
+  private teammatePos(out = new THREE.Vector3()) {
+    const f = this.tmp.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const r = new THREE.Vector3(-f.z, 0, f.x);
+    if (this.mode === "assault") return out.copy(this.sniper).addScaledVector(r, 1.8).addScaledVector(f, -1.2);
+    return out.copy(this.sniper).addScaledVector(r, 22).add(new THREE.Vector3(0, 3, 6));
+  }
+
+  private hostiles() {
+    return this.guards.guards.filter((g) => g.alive && g.tag !== "hostage" && g.tag !== "vip" && g.tag !== "escort");
+  }
+
+  private clockOf(p: THREE.Vector3) {
+    const d = this.tmp.subVectors(p, this.sniper);
+    let rel = Math.atan2(-d.x, -d.z) - this.yaw;
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    const c = Math.round(-rel / (Math.PI / 6));
+    return ((c % 12) + 12) % 12 || 12;
+  }
+
+  private los(a: THREE.Vector3, b: THREE.Vector3) {
+    return !this.world.segment(a, b);
+  }
+
+  /** voice tool: teammate takes the shot (cooldown) */
+  teamEngage(): { ok: boolean; result: string } {
+    if (this.phase !== "playing") return { ok: false, result: "mission over" };
+    if (this.teamEngageCd > 0) return { ok: false, result: `teammate rifle cycling, ready in ${Math.ceil(this.teamEngageCd)} s` };
+    const tp = this.teammatePos(new THREE.Vector3());
+    const maxD = this.mode === "assault" ? 160 : 900;
+    const chest = new THREE.Vector3();
+    const cands = this.hostiles()
+      .map((g) => ({ g, d: g.pos.distanceTo(tp) }))
+      .filter(({ g, d }) => d < maxD && this.los(tp, chest.copy(g.pos).setY(g.pos.y + 1.3)) && (this.mode !== "assault" || g.zone <= this.posIndex + 1))
+      .sort((a, b) => (a.g.state === "alerted" ? 0 : 1) - (b.g.state === "alerted" ? 0 : 1) || a.d - b.d);
+    if (!cands.length) return { ok: false, result: "no hostile in the teammate's line of sight" };
+    const g = cands[0].g;
+    this.teamShot = { g, t: 0.45 };
+    this.teamEngageCd = TEAM_ENGAGE_CD;
+    return { ok: true, result: `engaging hostile at your ${this.clockOf(g.pos)} o'clock, ${Math.round(g.pos.distanceTo(this.sniper))} m` };
+  }
+
+  /** voice tool: ping every hostile within 400 m for 10 s */
+  teamMark(): { count: number; contacts: Situation["contacts"] } {
+    this.marked = this.hostiles().filter((g) => g.pos.distanceTo(this.sniper) < 400 && (this.mode !== "assault" || g.zone <= this.posIndex));
+    this.markUntil = this.realTime + 10;
+    if (this.marked.length) this.showToast(`📍 صقر 2 علّم ${this.marked.length} أهداف`);
+    return { count: this.marked.length, contacts: this.contacts(8) };
+  }
+
+  /** voice tool: toss a magazine pair + field dressing */
+  teamResupply(): { ok: boolean; result: string } {
+    if (this.teamSupplyCd > 0) return { ok: false, result: `resupply ready in ${Math.ceil(this.teamSupplyCd)} s` };
+    this.teamSupplyCd = TEAM_SUPPLY_CD;
+    const g = this.gunDef();
+    const heal = Math.min(100, this.health + 35) - this.health;
+    this.health += heal;
+    if (g) this.ammo[g.cls].reserve += g.mag * 2;
+    else if (this.weapons.includes("ar")) this.ammo.ar.reserve += GUNS.ar.mag * 2;
+    this.showToast("🎒 صقر 2: رصاص + بانسمان");
+    return { ok: true, result: `gave ${g ? g.mag * 2 + " rounds for " + g.name : "AR magazines"} and healed ${Math.round(heal)} HP` };
+  }
+
+  private contacts(n: number): Situation["contacts"] {
+    return this.hostiles()
+      .map((g) => ({ g, d: g.pos.distanceTo(this.sniper) }))
+      .filter(({ g, d }) => d < 1000 && (this.mode !== "assault" || g.zone <= this.posIndex + 1))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, n)
+      .map(({ g, d }) => ({
+        clock: this.clockOf(g.pos),
+        distanceM: Math.round(d),
+        where: g.attach ? "in a vehicle" : g.pos.y - this.sniper.y > 2 ? "elevated (rooftop/balcony/container top)" : g.pos.y > 3 ? "on a rooftop" : "ground level",
+        alerted: g.state === "alerted",
+        peeking: g.state === "alerted" && g.crouch < 0.5,
+      }));
+  }
+
+  /** voice tool: everything the teammate needs to call the fight */
+  situation(): Situation {
+    const ps = this.def.positions;
+    const g = this.gunDef();
+    const a = g ? this.ammo[g.cls] : null;
+    const w = this.wind.length();
+    return {
+      mission: `${this.def.titleFr} (${this.def.titleAr})`,
+      place: this.def.place,
+      mode: this.mode,
+      phase: this.phase,
+      timeLeftSec: Math.round(Math.max(0, this.def.timeLimit - this.time)),
+      health: Math.round(this.health),
+      weapon: this.weaponName(),
+      ammo: a ? `${a.mag}/${a.reserve}` : this.cooldown > 0 ? "bolting" : "ready",
+      inCover: this.crouched,
+      position: ps ? ps[this.posIndex].label : "sniper nest",
+      canAdvance: !!ps && this.posIndex < ps.length - 1 && this.zoneAlive(this.posIndex) === 0,
+      nextPosition: ps?.[this.posIndex + 1]?.label ?? null,
+      enemiesLeftHere: this.mode === "assault" ? this.zoneAlive(this.posIndex) : this.hostiles().length,
+      enemiesLeftTotal: this.hostiles().length,
+      objectives: this.scenario.objectives().map((o) => `${o.state === "done" ? "[done]" : o.state === "failed" ? "[failed]" : "[active]"} ${o.label}${o.progress ? " " + o.progress : ""}`),
+      contacts: this.contacts(6),
+      wind: `${w.toFixed(1)} m/s from ${this.clockOf(this.tmp.copy(this.sniper).sub(this.wind))} o'clock`,
+      zoom: this.weapon === "sniper" ? this.loadout.zooms[this.zoomIndex] : this.ads ? (g?.ads ?? 1) : 1,
+      vision: this.vision,
+      teammate: { engageReady: this.teamEngageCd <= 0, resupplyReady: this.teamSupplyCd <= 0 },
+    };
+  }
+
+  private updateTeam(dt: number) {
+    this.teamEngageCd = Math.max(0, this.teamEngageCd - dt);
+    this.teamSupplyCd = Math.max(0, this.teamSupplyCd - dt);
+    if (!this.teamShot) return;
+    this.teamShot.t -= dt;
+    if (this.teamShot.t > 0) return;
+    const g = this.teamShot.g;
+    this.teamShot = null;
+    if (!g.alive) return;
+    const tp = this.teammatePos(new THREE.Vector3());
+    const head = new THREE.Vector3(g.pos.x, g.pos.y + 1.4, g.pos.z);
+    this.tracers.fire(tp, head, "#9fe0ff", 1100);
+    this.audio.enemyShot(Math.min(60, tp.distanceTo(this.sniper)));
+    this.guards.kill(g);
+    this.fx.impact(head, "hit");
+    this.stats.score += 60;
+    this.showToast("🎯 صقر 2: تحيّد!");
+    for (const w of this.guards.alive()) if (w.pos.distanceTo(g.pos) < 18 && w.tag !== "hostage") this.guards.setAlerted(w, tp);
+    this.scenario.onEvent("guard-killed", g);
+    this.teamEvent("teammate-kill", `Teammate (you) neutralised a hostile at ${Math.round(g.pos.distanceTo(this.sniper))} m. ${this.hostiles().length} hostiles left.`, 2);
+  }
+
+  // ===================================================== return fire (assault)
+
+  private hurt(dmg: number, from: THREE.Vector3) {
+    this.health = Math.max(0, this.health - dmg);
+    this.sinceHurt = 0;
+    this.damageFlash = Math.min(1, this.damageFlash + 0.55);
+    const d = this.tmp.subVectors(from, this.sniper);
+    let rel = Math.atan2(-d.x, -d.z) - this.yaw;
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    this.damageDir = -rel;
+    this.audio.hurt();
+    if (this.health <= 0) {
+      this.end("failed", "طحتي فالمعركة — صقر 2 ما لحقش عليك");
+      return;
+    }
+    if (this.health < 35 && this.realTime - this.hurtTold > 6) {
+      this.hurtTold = this.realTime;
+      this.teamEvent("critical", `Player badly hit! Health ${Math.round(this.health)}%. Shooter at ${this.clockOf(from)} o'clock.`, 4);
+    } else if (this.realTime - this.hurtTold > 9) {
+      this.hurtTold = this.realTime;
+      this.teamEvent("hurt", `Player taking fire from ${this.clockOf(from)} o'clock, health ${Math.round(this.health)}%.`, 2);
+    }
+  }
+
+  private enemyFire(dt: number) {
+    if (this.mode !== "assault") return;
+    const head = this.eye(new THREE.Vector3());
+    const exposed = !(this.crouched && this.sinceShot > 0.5) || !!this.move;
+    for (const g of this.guards.guards) {
+      if (!g.alive || g.tag === "hostage" || g.state !== "alerted" || g.zone > this.posIndex) continue;
+      let st = this.foes.get(g);
+      if (!st) {
+        st = { cd: 1.2 + Math.random() * 1.6, burst: 0, bt: 0 };
+        this.foes.set(g, st);
+        if (!this.contactTold) {
+          this.contactTold = true;
+          this.teamEvent("contact", `Contact! Hostiles engaging from ${this.clockOf(g.pos)} o'clock, ${Math.round(g.pos.distanceTo(this.sniper))} m.`, 3);
+        }
+      }
+      if (g.crouch > 0.5 && st.burst === 0) continue;
+      st.cd -= dt;
+      if (st.burst > 0) {
+        st.bt -= dt;
+        if (st.bt <= 0) {
+          st.burst--;
+          st.bt = 0.12;
+          const muzzle = new THREE.Vector3(g.pos.x + Math.sin(g.yaw) * 0.4, g.pos.y + 1.4, g.pos.z + Math.cos(g.yaw) * 0.4);
+          const d = muzzle.distanceTo(head);
+          const p = exposed ? 0.3 * clamp(1.2 - d / 90, 0.18, 1) * (this.move ? 0.55 : 1) : 0;
+          const hit = Math.random() < p;
+          const miss = hit ? 0.15 : 0.6 + Math.random() * 1.6;
+          const target = head.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2 * miss, (Math.random() - 0.6) * miss, (Math.random() - 0.5) * 2 * miss));
+          const beyond = target.clone().sub(muzzle).normalize().multiplyScalar(d + 25).add(muzzle);
+          this.tracers.fire(muzzle, hit ? target : beyond, "#ff8a4a", 650);
+          this.fx.emit(true, { count: 3, pos: muzzle, speed: 1.5, color: new THREE.Color(4, 2, 0.6), size: 0.35, grow: 1, life: 0.06, spread: 0.1 });
+          this.audio.enemyShot(d);
+          if (hit) this.hurt(9 + Math.random() * 7, g.pos);
+          else if (miss < 1.4 && Math.random() < 0.5) this.audio.whiz();
+        }
+      } else if (st.cd <= 0) {
+        st.cd = 1.5 + Math.random() * 1.8;
+        const muzzle = new THREE.Vector3(g.pos.x, g.pos.y + 1.4, g.pos.z);
+        if (muzzle.distanceTo(head) < 220 && this.los(muzzle, head.clone().setY(head.y + (exposed ? 0 : 0.8)))) st.burst = 3 + Math.floor(Math.random() * 3);
+      }
+    }
+  }
+
   // ===================================================== firing
 
   private euler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -361,13 +863,19 @@ export class AtlasHawkEngine {
   }
 
   fire() {
-    if (this.phase !== "playing" || this.bulletCam.active || this.cooldown > 0) return;
+    if (this.weapon !== "sniper") {
+      this.fireGun();
+      return;
+    }
+    if (this.phase !== "playing" || this.bulletCam.active || this.cooldown > 0 || this.move) return;
+    this.crouched = false;
+    this.sinceShot = 0;
     const r = this.loadout.rifle;
     this.cooldown = r.cycle;
     this.stats.shots++;
     const sight = this.sightDir(new THREE.Vector3());
     const dir = boreDirection(sight, r.ballistic);
-    const origin = this.sniper.clone().addScaledVector(sight, 0.9);
+    const origin = this.eye().addScaledVector(sight, 0.9);
     const p = new Projectile(origin, dir, r.ballistic, this.wind.clone());
     this.projectiles.push(p);
     this.rifle.fire(r.cycle);
@@ -420,7 +928,7 @@ export class AtlasHawkEngine {
     return best;
   }
 
-  private resolveHit(hit: HitInfo) {
+  private resolveHit(hit: HitInfo, gun?: GunDef) {
     const pt = new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z);
     const d = hit.distance;
     const masked = this.scenario.thunderMask;
@@ -428,12 +936,26 @@ export class AtlasHawkEngine {
       case "guard":
       case "hostage": {
         const g = hit.ref as Guard;
+        if (gun && hit.kind === "guard") {
+          // assault rounds chip away at 100 HP; headshots multiply
+          g.hp -= gunDamage(gun, d, hit.headshot);
+          if (g.hp > 0) {
+            this.stats.hits++;
+            this.fx.impact(pt, "hit");
+            this.audio.impact("flesh", d);
+            this.guards.setAlerted(g, this.sniper);
+            this.tickMarker(false, hit.headshot);
+            break;
+          }
+          this.tickMarker(true, hit.headshot);
+        }
         this.guards.kill(g);
         this.fx.impact(pt, "hit");
         this.audio.impact("flesh", d);
         if (hit.kind === "hostage") {
           this.scenario.onHit(hit);
           this.showToast("❌ ضربتي الرهينة!");
+          this.teamEvent("hostage", "Player shot the HOSTAGE.", 4);
           break;
         }
         this.stats.hits++;
@@ -450,6 +972,9 @@ export class AtlasHawkEngine {
         const radius = hit.headshot && (this.loadout.suppression > 0.5 || masked) ? 10 : 24;
         for (const w of this.guards.alive()) if (w.pos.distanceTo(g.pos) < radius && w.tag !== "hostage") this.guards.setAlerted(w, this.sniper);
         this.scenario.onEvent("guard-killed", g);
+        if (hit.headshot && d > 60) this.teamEvent("headshot", `Player headshot kill at ${Math.round(d)} m with ${this.weaponName()}. ${this.hostiles().length} hostiles left.`, d > 400 ? 3 : 2);
+        else if (d > 400) this.teamEvent("longshot", `Player long-range kill at ${Math.round(d)} m.`, 2);
+        else this.teamEvent("kill", `Player killed a hostile at ${Math.round(d)} m${hit.headshot ? " (headshot)" : ""}. ${this.mode === "assault" ? this.zoneAlive(this.posIndex) + " left in this zone" : this.hostiles().length + " hostiles left"}.`, 1);
         break;
       }
       case "vehicle-engine":
@@ -471,6 +996,7 @@ export class AtlasHawkEngine {
           this.stats.longest = Math.max(this.stats.longest, d);
           this.marker(false, d, true);
           this.showToast(v.kind === "boat" ? "🛥️ المحرك تعطّل!" : "🚛 المحرك تهرّس!");
+          this.teamEvent("vehicle", `Player disabled a ${v.kind} engine at ${Math.round(d)} m.`, 3);
           this.scenario.onEvent("vehicle-disabled", v);
         } else this.marker(false, d, false);
         break;
@@ -568,6 +1094,11 @@ export class AtlasHawkEngine {
     this.showToast("🔥 برميل تفرقع!");
   }
 
+  private tickMarker(kill: boolean, head: boolean) {
+    this.hitTick = { id: ++this.toastId, kill, head };
+    this.hitTickT = 0.25;
+  }
+
   private marker(headshot: boolean, distance: number, kill: boolean) {
     this.hitMarker = { id: ++this.toastId, headshot, distance: Math.round(distance), kill };
     this.hitT = 1.4;
@@ -585,7 +1116,7 @@ export class AtlasHawkEngine {
     this.last = now;
     this.realTime += realDt;
     const playing = this.phase === "playing";
-    const timeScale = this.bulletCam.active ? BULLET_CAM_SCALE : this.holding ? HOLD_BREATH_SCALE : 1;
+    const timeScale = this.bulletCam.active ? BULLET_CAM_SCALE : this.holding && this.weapon === "sniper" ? HOLD_BREATH_SCALE : 1;
     const dt = playing || this.endTimer < 2 ? realDt * timeScale : 0;
     this.time += dt;
 
@@ -603,7 +1134,10 @@ export class AtlasHawkEngine {
     const targetHr = this.holding ? 58 : 72 + this.exhausted * 18 + this.detection * 30;
     this.heartRate += (targetHr - this.heartRate) * damp(1.5, realDt);
     const t = this.realTime;
-    const amp = 0.0019 * this.loadout.swayMul * (this.holding ? 0.18 : 1) * (1 + this.exhausted * 0.8) * (this.zoomIndex === 0 ? 2 : 1);
+    const gunDef = this.gunDef();
+    const amp = gunDef
+      ? 0.0007 * (this.ads ? 0.5 : 1) * (1 + (1 - this.health / 100) * 0.8)
+      : 0.0019 * this.loadout.swayMul * (this.holding ? 0.18 : 1) * (1 + this.exhausted * 0.8) * (this.zoomIndex === 0 ? 2 : 1);
     const hb = Math.max(0, Math.sin(t * (this.heartRate / 60) * Math.PI * 2)) ** 8 * 0.25;
     this.swayX = amp * (Math.sin(t * 0.83) + 0.45 * Math.sin(t * 2.17 + 1.3));
     this.swayY = amp * (0.8 * Math.sin(t * 1.21 + 0.7) + 0.35 * Math.sin(t * 3.05) + hb);
@@ -614,10 +1148,54 @@ export class AtlasHawkEngine {
     this.wind.copy(this.windBase).multiplyScalar((w.speed + gust * w.gust) / Math.max(0.1, w.speed));
 
     // zoom / camera
-    const zoom = this.loadout.zooms[this.zoomIndex];
+    const zoom = gunDef ? (this.ads ? gunDef.ads : 1) : this.loadout.zooms[this.zoomIndex];
     const wantFov = BASE_FOV / zoom;
-    this.fov += (wantFov - this.fov) * damp(10, realDt);
+    this.fov += (wantFov - this.fov) * damp(gunDef ? 16 : 10, realDt);
     this.cooldown = Math.max(0, this.cooldown - realDt);
+
+    // ---- multi-role combat (real time)
+    if (playing) {
+      if (this.triggerDown && gunDef) this.fireGun();
+      if (this.reloadT > 0) {
+        this.reloadT -= realDt;
+        if (this.reloadT <= 0 && gunDef) {
+          const a = this.ammo[gunDef.cls];
+          const take = Math.min(gunDef.mag - a.mag, a.reserve);
+          a.mag += take;
+          a.reserve -= take;
+          this.reloadT = 0;
+        }
+      }
+      this.sinceShot += realDt;
+      if (this.sinceShot > 0.12 && this.recoilAcc > 0) {
+        const rec = this.recoilAcc * Math.min(1, realDt * 7);
+        this.pitch -= rec * 0.75;
+        this.recoilAcc -= rec;
+      }
+      this.sinceHurt += realDt;
+      if (this.sinceHurt > 4 && this.health < 100) this.health = Math.min(100, this.health + 24 * realDt);
+      if (this.move) {
+        this.move.t += realDt;
+        const f = Math.min(1, this.move.t / this.move.dur);
+        const e = f * f * (3 - 2 * f);
+        this.sniper.lerpVectors(this.move.from, this.move.to, e);
+        this.sniper.y += Math.abs(Math.sin(this.move.t * 9)) * 0.06;
+        if (f >= 1) this.arrive();
+      }
+      // zone cleared → radio + toast
+      if (this.mode === "assault" && this.def.positions && this.posIndex !== this.clearedTold && !this.move && this.zoneAlive(this.posIndex) === 0) {
+        this.clearedTold = this.posIndex;
+        const next = this.def.positions[this.posIndex + 1];
+        if (next) {
+          this.showToast(`✔ المنطقة نقية — تقدّم ← ${next.label}`);
+          this.teamEvent("zone-clear", `Zone ${this.posIndex + 1} clear. Player can now advance to "${next.label}".`, 3);
+        }
+      }
+    }
+    this.damageFlash = Math.max(0, this.damageFlash - realDt * 0.9);
+    this.crouchAmt += ((this.crouched ? 1 : 0) - this.crouchAmt) * damp(8, realDt);
+    this.hitTickT -= realDt;
+    if (this.hitTickT <= 0) this.hitTick = null;
 
     // simulation
     if (dt > 0) {
@@ -633,13 +1211,18 @@ export class AtlasHawkEngine {
       });
       for (const p of this.projectiles) {
         if (p.advance(dt, (a, c) => this.testSegment(a, c)) && p.hit) {
-          this.resolveHit(p.hit);
+          this.resolveHit(p.hit, this.shotMeta.get(p));
           p.hit = null;
         }
+      }
+      if (playing) {
+        this.enemyFire(dt);
+        this.updateTeam(dt);
       }
       this.projectiles = this.projectiles.filter((p) => !p.done);
     }
     this.fx.update(dt > 0 ? dt : realDt * 0.2, this.camera);
+    this.tracers.update(dt > 0 ? dt : realDt * 0.2);
 
     if (playing) this.updateMission(realDt);
     else this.endTimer += realDt;
@@ -657,13 +1240,14 @@ export class AtlasHawkEngine {
       }
       if (!still) this.camera.fov = this.fov;
     } else {
-      this.camera.position.copy(this.sniper);
-      this.camera.lookAt(this.tmp.copy(this.sniper).add(sight));
+      this.eye(this.camera.position);
+      this.camera.lookAt(this.tmp.copy(this.camera.position).add(sight));
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
     }
-    const scoped = zoom >= 4 && !this.bulletCam.active;
+    const scoped = !gunDef && zoom >= 4 && !this.bulletCam.active;
     this.rifle.update(realDt, this.swayX, this.swayY, scoped ? 1 : 0);
+    if (gunDef) this.gunViews[gunDef.cls]?.update(realDt, this.swayX, this.swayY, this.ads ? 1 : 0, this.move ? 1 : 0);
     this.weather.update(this.time, this.camera.position, sight);
     this.weather.setVisible(this.vision !== "thermal");
     this.scenario.setThermal(this.vision === "thermal");
@@ -673,7 +1257,7 @@ export class AtlasHawkEngine {
     if (this.sense <= 0) {
       this.sense = 0.1;
       const aimDir = this.sightDir();
-      this.range = this.world.range(this.sniper, aimDir, 2000, (a, b) => {
+      this.range = this.world.range(this.eye(), aimDir, 2000, (a, b) => {
         const h = this.testSegment(a, b);
         return h && h.kind !== "terrain" && h.kind !== "static" && h.kind !== "water" ? this.segT(a, b, h) : null;
       });
@@ -742,9 +1326,13 @@ export class AtlasHawkEngine {
     else if (timeLeft <= 0) this.end("failed", "سالا الوقت");
   }
 
+  private clearedTold = -1;
+
   private end(phase: Phase, reason: string) {
     if (this.phase !== "playing") return;
     this.phase = phase;
+    this.triggerDown = false;
+    this.teamEvent(phase === "success" ? "success" : "failed", phase === "success" ? "MISSION SUCCESS." : `MISSION FAILED: ${reason}`, 5);
     this.endTimer = 0;
     this.holding = false;
     const stealth = !this.guards.everAlerted;
@@ -760,7 +1348,7 @@ export class AtlasHawkEngine {
       this.audio.ui("fail");
     }
     this.failReasonText = reason;
-    this.emitHud(this.loadout.zooms[this.zoomIndex], false, this.sightDir());
+    this.emitHud(this.gunDef() ? 1 : this.loadout.zooms[this.zoomIndex], false, this.sightDir());
   }
 
   private failReasonText = "";
@@ -782,6 +1370,43 @@ export class AtlasHawkEngine {
         this.resize(this.width, this.height);
       }
     }
+  }
+
+  private combatHud() {
+    const g = this.gunDef();
+    const a = g ? this.ammo[g.cls] : null;
+    const ps = this.def.positions;
+    const marks: HudState["marks"] = [];
+    if (this.realTime < this.markUntil) {
+      const v = new THREE.Vector3();
+      for (const m of this.marked) {
+        if (!m.alive) continue;
+        v.set(m.pos.x, m.pos.y + 2.1, m.pos.z).project(this.camera);
+        if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) continue;
+        marks.push({ x: ((v.x + 1) / 2) * this.width, y: ((1 - v.y) / 2) * this.height, d: Math.round(m.pos.distanceTo(this.sniper)), alerted: m.state === "alerted" });
+      }
+    }
+    return {
+      mode: this.mode,
+      weapon: this.weapon,
+      weapons: this.weapons,
+      ammo: a && g ? { mag: a.mag, reserve: a.reserve, size: g.mag } : null,
+      reloading: this.reloadT > 0,
+      ads: this.ads,
+      health: Math.round(this.health),
+      damage: this.damageFlash,
+      damageDir: this.damageFlash > 0.05 ? this.damageDir : null,
+      inCover: this.crouched,
+      moving: !!this.move,
+      position: this.posIndex,
+      positions: ps?.length ?? 1,
+      canAdvance: !!ps && !this.move && this.posIndex < ps.length - 1 && this.zoneAlive(this.posIndex) === 0,
+      nextLabel: ps?.[this.posIndex + 1]?.label ?? null,
+      zoneLeft: this.mode === "assault" ? this.zoneAlive(this.posIndex) : 0,
+      hitTick: this.hitTick,
+      marks,
+      team: { engage: 1 - this.teamEngageCd / TEAM_ENGAGE_CD, supply: 1 - this.teamSupplyCd / TEAM_SUPPLY_CD },
+    };
   }
 
   private emitHud(zoom: number, scoped: boolean, sight: THREE.Vector3) {
@@ -828,6 +1453,7 @@ export class AtlasHawkEngine {
       quality: this.quality,
       drawCalls: this.drawCalls,
       earned: this.earned,
+      ...this.combatHud(),
     });
   }
 }

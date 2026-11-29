@@ -244,6 +244,61 @@ export class TacticalAudio {
     else [392, 311, 262].forEach((f, i) => this.tone(t + i * 0.16, f, 0.4, 0.12, "sawtooth"));
   }
 
+  /** full-auto report: AR = sharp crack + body, SMG = snappier, lighter */
+  gun(cls: "ar" | "smg") {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const ar = cls === "ar";
+    this.noiseBurst(t, 0.045, "highpass", ar ? 2200 : 3000, ar ? 0.75 : 0.55);
+    this.noiseBurst(t, ar ? 0.22 : 0.14, "lowpass", ar ? 1100 : 1500, ar ? 0.7 : 0.5);
+    this.tone(t, ar ? 120 : 160, ar ? 0.16 : 0.1, ar ? 0.45 : 0.3, "sine", 50);
+    if (Math.random() < 0.35) this.noiseBurst(t + 0.18 + Math.random() * 0.1, 0.35, "lowpass", 500, 0.12);
+  }
+
+  /** hostile rifle fire, attenuated and delayed by distance */
+  enemyShot(distance: number) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + Math.min(0.6, distance / 343);
+    const v = Math.max(0.12, 1 - distance / 260);
+    this.noiseBurst(t, 0.05, "highpass", 1800, 0.45 * v);
+    this.noiseBurst(t, 0.3, "lowpass", 700, 0.5 * v);
+  }
+
+  /** supersonic crack of a near miss */
+  whiz() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.noiseBurst(t, 0.03, "highpass", 5000, 0.5);
+    this.tone(t, 2400, 0.12, 0.08, "sine", 900);
+  }
+
+  hurt() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.noiseBurst(t, 0.12, "lowpass", 300, 0.9);
+    this.tone(t, 90, 0.25, 0.5, "sine", 45);
+  }
+
+  reload(dur: number) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.mechClick(t + dur * 0.15, 0.4);
+    this.noiseBurst(t + dur * 0.25, 0.06, "bandpass", 900, 0.4, 2);
+    this.mechClick(t + dur * 0.65, 0.5);
+    this.mechClick(t + dur * 0.88, 0.6);
+  }
+
+  dryFire() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.mechClick(ctx.currentTime, 0.3);
+  }
+
   dispose() {
     if (this.ctx) void this.ctx.close();
     this.ctx = null;

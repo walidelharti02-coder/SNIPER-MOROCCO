@@ -21,6 +21,8 @@ import {
 } from "@/game/armory";
 import { TacticalAudio } from "@/game/audio/tacticalAudio";
 import { MISSIONS, missionById, type MissionDef } from "@/game/missions/missions";
+import { defaultGemini, GEMINI_MODELS, GEMINI_VOICES, loadGemini, saveGemini, type GeminiSettings } from "@/game/ai/geminiLive";
+import { GUNS, WEAPON_LABEL } from "@/game/weapons/guns";
 import { fetchLeaderboard, supabaseEnabled, type ScoreEntry } from "@/game/social/leaderboard";
 import type { MissionId, Quality, RifleId, UpgradeId } from "@/game/types";
 
@@ -34,7 +36,7 @@ const GameCanvas = dynamic(() => import("@/components/GameCanvas"), {
   ),
 });
 
-type Tab = "missions" | "armory" | "board";
+type Tab = "missions" | "armory" | "squad" | "board";
 
 function guessQuality(): Quality {
   const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
@@ -53,10 +55,17 @@ export default function Home() {
   const [board, setBoard] = useState<{ entries: ScoreEntry[]; source: string } | null>(null);
   const audio = useRef<TacticalAudio | null>(null);
   const [prefetch, setPrefetch] = useState(0);
+  const [gemini, setGemini] = useState<GeminiSettings>(defaultGemini);
+  const [showKey, setShowKey] = useState(false);
   const daily = dailyContract();
+  const setG = (g: GeminiSettings) => {
+    setGemini(g);
+    saveGemini(g);
+  };
 
   useEffect(() => {
     setArmory(loadArmory());
+    setGemini(loadGemini());
     try {
       const q = window.localStorage.getItem("atlashawk:quality") as Quality | null;
       setQuality(q === "Ultra" || q === "High" || q === "Medium" ? q : guessQuality());
@@ -192,6 +201,7 @@ export default function Home() {
           {([
             ["missions", "🎯 المهمات"],
             ["armory", "🔧 ورشة الأسلحة"],
+            ["squad", "📻 صقر 2 · Gemini"],
             ["board", "🏆 ترتيب القناصة"],
           ] as [Tab, string][]).map(([id, label]) => (
             <button key={id} onClick={() => setTab(id)} className={`rounded-xl px-4 py-2 text-sm font-black ${tab === id ? "bg-red-600" : "bg-white/10"}`}>
@@ -234,7 +244,12 @@ export default function Home() {
                     <span className="rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-bold">{done ? "✔" : open ? "●" : "🔒"} {m.titleFr}</span>
                     <span className="text-xs text-white/60">{m.briefing.range}</span>
                   </div>
-                  <div className="mt-8 text-2xl font-black leading-tight">{m.titleAr}</div>
+                  {m.mode === "assault" && (
+                    <div className="mt-2 inline-flex gap-1 rounded-full bg-red-600/80 px-2 py-0.5 text-[10px] font-black">
+                      ⚔️ هجوم · {(m.weapons ?? []).map((w) => WEAPON_LABEL[w].icon).join(" ")}
+                    </div>
+                  )}
+                  <div className={`${m.mode === "assault" ? "mt-2" : "mt-8"} text-2xl font-black leading-tight`}>{m.titleAr}</div>
                   <div className="text-sm text-white/70">{m.place}</div>
                   <div className="mt-2 text-xs text-white/60">{m.briefing.conditions}</div>
                   <div className="mt-2 flex items-center justify-between text-xs">
@@ -322,6 +337,94 @@ export default function Home() {
           </section>
         )}
 
+        {tab === "squad" && (
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="space-y-3 rounded-3xl border border-sky-500/30 bg-sky-950/30 p-4">
+              <div className="text-lg font-black">📻 صقر 2 — الشريك ديالك فالفريق</div>
+              <p className="text-sm leading-relaxed text-white/80">
+                صقر 2 كيهضر معاك بالدارجة مباشرة عبر الميكرو (Gemini Live): كيقول ليك فين العدو بالساعة والمتر، كيعلّم الأهداف على الشاشة، كيضرب معاك ملي تقول ليه
+                &quot;غطيني&quot;، وكيعطيك الرصاص. بلا مفتاح، كيخدم الراديو العادي (صوت المتصفح).
+              </p>
+              <label className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-3 py-2 text-sm font-bold">
+                <span>🎙️ صوت Gemini Live</span>
+                <input type="checkbox" checked={gemini.enabled} onChange={(e) => setG({ ...gemini, enabled: e.target.checked })} className="h-5 w-5 accent-sky-500" />
+              </label>
+              <div className="space-y-1">
+                <div className="text-xs font-black text-sky-300">🔑 مفتاح Gemini API (اختياري)</div>
+                <div className="flex gap-2">
+                  <input
+                    type={showKey ? "text" : "password"}
+                    value={gemini.apiKey}
+                    onChange={(e) => setG({ ...gemini, apiKey: e.target.value.trim() })}
+                    placeholder="AIza…"
+                    dir="ltr"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="min-w-0 flex-1 rounded-lg bg-black/40 px-3 py-2 font-mono text-sm outline-none"
+                  />
+                  <button onClick={() => setShowKey(!showKey)} className="rounded-lg bg-white/10 px-3 text-xs">
+                    {showKey ? "🙈" : "👁"}
+                  </button>
+                  {gemini.apiKey && (
+                    <button onClick={() => setG({ ...gemini, apiKey: "" })} className="rounded-lg bg-red-700/70 px-3 text-xs font-bold">
+                      مسح
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed text-white/55">
+                  المفتاح كيتخزن غير فهاد الجهاز (localStorage) وكيمشي نيشان لـ Google — ما تبارطاجيهش وما تحطوش فالشات. للنسخة المنشورة: حط GEMINI_API_KEY فـ Vercel
+                  (Environment Variables) وخلي هاد الخانة خاوية — السيرفر كيعطي توكن مؤقت وما كيبانش المفتاح.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <label className="space-y-1">
+                  <div className="text-xs font-black text-sky-300">🗣️ الصوت</div>
+                  <select value={gemini.voice} onChange={(e) => setG({ ...gemini, voice: e.target.value })} className="w-full rounded-lg bg-black/40 px-2 py-2 outline-none">
+                    {GEMINI_VOICES.map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <div className="text-xs font-black text-sky-300">🧠 الموديل</div>
+                  <input list="gemini-models" dir="ltr" value={gemini.model} onChange={(e) => setG({ ...gemini, model: e.target.value.trim() })} className="w-full rounded-lg bg-black/40 px-2 py-2 font-mono text-xs outline-none" />
+                  <datalist id="gemini-models">
+                    {GEMINI_MODELS.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </label>
+              </div>
+            </div>
+            <div className="space-y-2 rounded-3xl border border-white/10 bg-white/5 p-4 text-sm">
+              <div className="font-black text-red-300">🎧 كيفاش تهضر معاه</div>
+              {[
+                ["فين هوما؟ / علّم ليا", "كيعلّم الأعداء على الشاشة ويقول ليك الساعة والمسافة"],
+                ["غطيني! / ضرب ليا", "صقر 2 كيضرب طلقة وحدة (كل 14 ثانية)"],
+                ["عطيني الرصاص / راني مجروح", "جوج شارجورات + بانسمان (كل 40 ثانية)"],
+                ["شرح ليا الريح / الحراري", "كيعلمك كل حاجة فاللعبة"],
+              ].map(([q, a]) => (
+                <div key={q} className="rounded-xl bg-black/30 p-2">
+                  <div className="font-black">🗨️ &quot;{q}&quot;</div>
+                  <div className="text-xs text-white/70">{a}</div>
+                </div>
+              ))}
+              <div className="pt-2 font-black text-red-300">⚔️ الأسلحة فالمهمات الهجومية</div>
+              {(["ar", "smg"] as const).map((k) => (
+                <div key={k} className="flex items-center justify-between rounded-xl bg-black/30 p-2 text-xs">
+                  <span className="font-black">
+                    {WEAPON_LABEL[k].icon} {GUNS[k].name} · {GUNS[k].nameAr}
+                  </span>
+                  <span dir="ltr" className="opacity-70">
+                    {GUNS[k].mag} rds · {GUNS[k].rpm} RPM · ADS {GUNS[k].ads}x
+                  </span>
+                </div>
+              ))}
+              <p className="text-[11px] text-white/55">🖥️ PC: 1/2/3 أو X بدّل السلاح · R عمّر · C تخبّى · G تقدّم · T علّم · Y غطيني · U رصاص · M الميكرو</p>
+            </div>
+          </section>
+        )}
+
         {tab === "board" && (
           <section className="rounded-3xl border border-white/10 bg-black/40 p-4">
             <div className="mb-2 flex items-center justify-between text-xs">
@@ -403,7 +506,9 @@ export default function Home() {
                   <span className="rounded-full bg-white/10 px-2 py-1">👁 {briefing.issuedVision.join(" / ")}</span>
                 </div>
                 <div className="text-xs text-white/60">
-                  السلاح: {RIFLES[armory.equipped].name} · {RIFLES[armory.equipped].nameAr}
+                  السلاح:{" "}
+                  {(briefing.weapons ?? ["sniper"]).map((w) => (w === "sniper" ? `${RIFLES[armory.equipped].name}` : GUNS[w].name)).join(" + ")}
+                  {briefing.mode === "assault" && " · ⚔️ العدو كيرد عليك"} · 📻 صقر 2 {gemini.enabled ? "(Gemini)" : "(راديو)"}
                 </div>
               </div>
             </div>

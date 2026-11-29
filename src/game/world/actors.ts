@@ -128,6 +128,10 @@ export interface Guard {
   /** seconds spent aiming at something (scenario use) */
   aim: number;
   wasAlerted: boolean;
+  /** 100 = healthy; sniper rounds always kill, AR/SMG rounds chip */
+  hp: number;
+  /** assault missions: engaged from cover point `zone` */
+  zone: number;
 }
 
 export interface GuardHit {
@@ -146,6 +150,8 @@ export interface GuardOpts {
   speed?: number;
   cover?: THREE.Vector3 | null;
   attach?: { vehicle: Vehicle; local: THREE.Vector3; yaw: number };
+  zone?: number;
+  hp?: number;
 }
 
 export class GuardSystem {
@@ -198,6 +204,8 @@ export class GuardSystem {
       alive: true,
       aim: 0,
       wasAlerted: false,
+      hp: o.hp ?? 100,
+      zone: o.zone ?? 0,
     };
     this.guards.push(g);
     const i = g.id;
@@ -212,6 +220,11 @@ export class GuardSystem {
       if (p.instanceColor) p.instanceColor.needsUpdate = true;
     });
     return g;
+  }
+
+  /** the player moved (assault missions): guards now face the new position */
+  setTarget(p: THREE.Vector3) {
+    this.sniper.copy(p);
   }
 
   alive(tag?: string) {

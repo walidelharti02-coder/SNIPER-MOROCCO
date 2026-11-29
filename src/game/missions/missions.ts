@@ -3,8 +3,18 @@
 // The interactive world + objective logic lives in scenarios.ts.
 
 import type { MissionId, VisionMode } from "../types";
+import type { WeaponClass } from "../weapons/guns";
 
-export type EnvKind = "port" | "pass" | "desert" | "rooftops" | "facility";
+export type EnvKind = "port" | "pass" | "desert" | "rooftops" | "facility" | "medina";
+
+/** assault missions: the squad pushes through these cover points in order */
+export interface CoverPoint {
+  x: number;
+  y: number;
+  z: number;
+  /** what the teammate calls this position on the radio */
+  label: string;
+}
 export type Weather = "rain" | "wind" | "sandstorm" | "storm" | "night";
 
 export interface SkyPreset {
@@ -35,6 +45,12 @@ export interface MissionDef {
   wind: { speed: number; dir: number; gust: number };
   sniper: { x: number; y: number; z: number; yawRange: [number, number]; pitchRange: [number, number]; startYaw: number; startPitch: number };
   timeLimit: number;
+  /** "assault" = enemies shoot back, health, cover & advance (default "sniper") */
+  mode?: "sniper" | "assault";
+  /** issued weapons (default: the armory sniper rifle only) */
+  weapons?: WeaponClass[];
+  /** assault cover points; position i engages enemies of zone i */
+  positions?: CoverPoint[];
   /** vision modes issued for this mission (Sahara-50 unlocks all) */
   issuedVision: VisionMode[];
   reward: number;
@@ -192,6 +208,81 @@ export const MISSIONS: MissionDef[] = [
       target: "ترانسفورماتور كهربائي — كيلمع",
       conditions: "🌑 ليل كحل · برد · ريح 4 م/ث",
       range: "420 — 650 م",
+    },
+  },
+  {
+    id: "fes",
+    chapter: 6,
+    titleAr: "الفصل 6 — مداهمة باب بوجلود",
+    titleFr: "Fes Medina Raid — Bab Boujloud",
+    place: "فاس · باب بوجلود · الطالعة الكبيرة",
+    env: "medina",
+    weather: "wind",
+    sky: { top: "#3d5b8f", horizon: "#f0a35e", ground: "#5a3a22", sun: "#ffc27e", sunElevation: 26, sunAzimuth: 30, sunIntensity: 3.0, ambient: 0.95, stars: 0, exposure: 0.85 },
+    fogColor: "#c99a6e",
+    fogDensity: 0.0024,
+    wind: { speed: 2.5, dir: 40, gust: 1 },
+    sniper: { x: 0, y: 13.6, z: 0, yawRange: [-180, 180], pitchRange: [-60, 50], startYaw: 0, startPitch: -4 },
+    timeLimit: 480,
+    mode: "assault",
+    weapons: ["sniper", "ar", "smg"],
+    positions: [
+      { x: 0, y: 13.6, z: 0, label: "السطح — مراقبة" },
+      { x: -2, y: 1.65, z: -62, label: "ساحة بوجلود" },
+      { x: 1, y: 1.65, z: -121, label: "تحت القوس ديال الباب" },
+      { x: -0.5, y: 1.65, z: -162, label: "الطالعة الكبيرة" },
+      { x: 0, y: 1.65, z: -196, label: "ساحة النجارين" },
+    ],
+    issuedVision: ["optical", "thermal"],
+    reward: 2600,
+    briefing: {
+      situation: [
+        "خلية مسلحة شدات رهينة وسط مدينة فاس القديمة، مع الغروب.",
+        "كتبدا من السطح بالقناصة: صفّي المراقبين فوق باب بوجلود.",
+        "من بعد كتهبط مع صقر 2: الرشاش فالساحة، والـ SMG فالزناقي الضيقين.",
+      ],
+      objectives: ["صفّي المراقبين فوق الباب", "اقتحم ساحة بوجلود", "نظّف الطالعة الكبيرة", "حرر الرهينة فساحة النجارين"],
+      stealth: "طلقات فالراس = بونيس · ما تقيسش الرهينة",
+      target: "مسلحين بالكاغول — كيضربو عليك! تخبّى وتقدّم",
+      conditions: "🌇 غروب · ريح خفيفة · قتال قريب",
+      range: "8 — 140 م",
+    },
+  },
+  {
+    id: "tangier_raid",
+    chapter: 7,
+    titleAr: "الفصل 7 — اقتحام الميناء",
+    titleFr: "Tangier Dock Assault",
+    place: "طنجة · Port Tanger Ville · ليلة الشتا",
+    env: "port",
+    weather: "rain",
+    sky: { top: "#05070f", horizon: "#1b2238", ground: "#06070c", sun: "#9fb4ff", sunElevation: 28, sunAzimuth: 120, sunIntensity: 0.5, ambient: 0.8, stars: 0.2, exposure: 0.95 },
+    fogColor: "#141a2b",
+    fogDensity: 0.0019,
+    wind: { speed: 3.5, dir: 20, gust: 1.2 },
+    sniper: { x: -1.5, y: 1.65, z: -96, yawRange: [-180, 180], pitchRange: [-60, 55], startYaw: 0, startPitch: 0 },
+    timeLimit: 420,
+    mode: "assault",
+    weapons: ["ar", "smg", "sniper"],
+    positions: [
+      { x: -1.5, y: 1.65, z: -96, label: "مدخل الكونتونيرات" },
+      { x: -1.5, y: 1.65, z: -138, label: "الصف الثاني" },
+      { x: -1, y: 1.65, z: -182, label: "الصف الأخير" },
+      { x: 1, y: 1.65, z: -236, label: "الرصيف" },
+    ],
+    issuedVision: ["optical", "night"],
+    reward: 2400,
+    briefing: {
+      situation: [
+        "المهربين رجعو للميناء بزودياك جديدة — هاد المرة غادي ندخلو ليهم.",
+        "تقدّم بين صفوف الكونتونيرات مع صقر 2، الشتا كتغطي الصوت.",
+        "فالرصيف: عطّل محرك الزودياك قبل ما تهرب، بالقناصة ولا بالرشاش.",
+      ],
+      objectives: ["نظّف صفوف الكونتونيرات", "وصل للرصيف", "عطّل محرك الزودياك"],
+      stealth: "استعمل الرؤية الليلية فالظلام",
+      target: "مهربين مسلحين — فوق الكونتونيرات وبيناتهم",
+      conditions: "🌧️ شتا · ليل · قتال قريب",
+      range: "10 — 90 م",
     },
   },
 ];

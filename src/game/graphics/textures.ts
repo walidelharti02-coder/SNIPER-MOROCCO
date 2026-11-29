@@ -184,3 +184,75 @@ export function flagTexture(colors: [string, string]): THREE.CanvasTexture {
   g.stroke();
   return tex(c, true, false);
 }
+
+/** Fassi zellige: 8-point khatam stars in a glazed tile grid (Bab Boujloud blue / Bou Inania green) */
+export function zelligeTexture(kind: "blue" | "green"): THREE.CanvasTexture {
+  const S = 256;
+  const { c, g } = canvas(S, S);
+  const pal = kind === "blue" ? { base: "#1d4f9a", star: "#2f6fd0", line: "#e3b64a", dot: "#f2ead7", deep: "#123a73" } : { base: "#1f6b4a", star: "#2f8f63", line: "#e7d6a8", dot: "#f2ead7", deep: "#124a33" };
+  g.fillStyle = pal.base;
+  g.fillRect(0, 0, S, S);
+  const star = (cx: number, cy: number, r: number, fill: string, stroke: string) => {
+    g.beginPath();
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2 + Math.PI / 8;
+      const rr = k % 2 === 0 ? r : r * 0.72;
+      g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+    }
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = stroke;
+    g.stroke();
+  };
+  const cell = S / 2;
+  for (let y = 0; y <= 2; y++)
+    for (let x = 0; x <= 2; x++) {
+      star(x * cell, y * cell, cell * 0.42, pal.star, pal.line);
+      star(x * cell, y * cell, cell * 0.18, pal.dot, pal.deep);
+      star(x * cell + cell / 2, y * cell + cell / 2, cell * 0.22, pal.deep, pal.line);
+    }
+  // interlace lines
+  g.strokeStyle = pal.line;
+  g.lineWidth = 2;
+  for (let k = 0; k <= 4; k++) {
+    g.beginPath();
+    g.moveTo((k * S) / 2 - S, 0);
+    g.lineTo((k * S) / 2, S);
+    g.moveTo((k * S) / 2 + S, 0);
+    g.lineTo((k * S) / 2, S);
+    g.globalAlpha = 0.35;
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+  // glaze irregularity (hand-cut tiles)
+  grain(g, S, S, 2500, kind === "blue" ? 61 : 67, ["rgba(255,255,255,0.08)", "rgba(0,0,0,0.12)"], 3);
+  return tex(c);
+}
+
+/** woven market textiles / awnings: bold Amazigh stripes */
+export function textileTexture(): THREE.CanvasTexture {
+  const { c, g } = canvas(256, 256);
+  const cols = ["#b3261e", "#e0a526", "#1d3f7a", "#f1e6cf", "#6b2a5a", "#2e7d4f", "#c8571b"];
+  const r = makeRng(77);
+  let y = 0;
+  while (y < 256) {
+    const h = 6 + Math.floor(r() * 22);
+    g.fillStyle = cols[Math.floor(r() * cols.length)];
+    g.fillRect(0, y, 256, h);
+    if (r() < 0.4) {
+      g.fillStyle = cols[Math.floor(r() * cols.length)];
+      for (let x = 0; x < 256; x += 16) {
+        g.beginPath();
+        g.moveTo(x, y + h);
+        g.lineTo(x + 8, y);
+        g.lineTo(x + 16, y + h);
+        g.fill();
+      }
+    }
+    y += h;
+  }
+  grain(g, 256, 256, 3000, 79, ["rgba(0,0,0,0.15)", "rgba(255,255,255,0.08)"], 2);
+  return tex(c);
+}

@@ -42,6 +42,9 @@ button {
 .hawk-card[data-env="rooftops"] {
   background: linear-gradient(160deg, #3a1a4a, #070a12 70%);
 }
+.hawk-card[data-env="medina"] {
+  background: linear-gradient(160deg, #1f5fa8, #6b3a1a 55%, #120a06 85%);
+}
 .hawk-card[data-env="facility"] {
   background: linear-gradient(160deg, #0b1224, #020308 70%);
 }

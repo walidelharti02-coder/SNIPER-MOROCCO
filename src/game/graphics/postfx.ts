@@ -346,6 +346,10 @@ export const GRADES: Record<string, GradePreset> = {
   casablanca: { shadow: "#3b4a9a", high: "#ff8ac8", split: 0.4, sat: 1.15, contrast: 1.14, grain: 0.03 },
   // cold moonlit slate blue
   toubkal: { shadow: "#6f84b0", high: "#c9d6ee", split: 0.28, sat: 0.72, contrast: 1.04, grain: 0.035 },
+  // Fes golden hour: zellige teal shadows, honey-gold highlights (CoD war-film grade)
+  fes: { shadow: "#2f6f86", high: "#ffc77a", split: 0.42, sat: 1.06, contrast: 1.14, grain: 0.03 },
+  // night raid: cold teal, sodium highlights
+  tangier_raid: { shadow: "#3f7f8c", high: "#ffbd7a", split: 0.36, sat: 0.9, contrast: 1.14, grain: 0.035 },
 };
 
 export function applyGrade(mat: THREE.ShaderMaterial, g: GradePreset) {

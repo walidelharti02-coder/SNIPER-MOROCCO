@@ -375,6 +375,13 @@ export class RifleView {
   }
 
   private glbBolt: THREE.Object3D | null = null;
+  private hidden = false;
+
+  /** hide the sniper rifle while an assault weapon is drawn */
+  setHidden(h: boolean) {
+    this.hidden = h;
+    this.root.visible = !h;
+  }
   private glbModel: THREE.Object3D | null = null;
 
   setAspect(a: number) {
@@ -422,7 +429,7 @@ export class RifleView {
     const my = Math.sin(this.t * 0.95 + 1.1) * 0.002 + Math.sin(this.t * 3.7) * 0.0006;
     this.gun.position.set(mx * 0.5, -this.scopedAmt * 0.35 + my * 0.5, this.recoil * 0.085);
     this.gun.rotation.set(this.recoil * 0.16 + swayY * 2 + my, swayX * 2 + mx, -this.recoil * 0.04);
-    this.root.visible = this.scopedAmt < 0.95;
+    this.root.visible = !this.hidden && this.scopedAmt < 0.95;
     // scope glint twinkles as the objective lens catches the light
     const gl = Math.max(0, Math.sin(this.t * 0.8 + swayX * 300)) ** 6 * 0.55;
     (this.glint.material as THREE.SpriteMaterial).opacity = gl;

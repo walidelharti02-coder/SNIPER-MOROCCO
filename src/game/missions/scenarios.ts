@@ -108,7 +108,7 @@ export interface Scenario {
   objectives(): ObjectiveView[];
   update(dt: number, t: number): void;
   onHit(hit: HitInfo): void;
-  onEvent(e: "blackout" | "vehicle-disabled" | "vehicle-destroyed" | "guard-killed", ref?: unknown): void;
+  onEvent(e: "blackout" | "vehicle-disabled" | "vehicle-destroyed" | "guard-killed" | "advance", ref?: unknown): void;
   /** would this hit complete the mission (bullet-cam trigger) */
   wouldFinish(hit: HitInfo): boolean;
   /** hide colour-only atmosphere (shafts, wisps) in thermal optics */
@@ -118,7 +118,7 @@ export interface Scenario {
 
 // ---------------------------------------------------------------- base
 
-abstract class BaseScenario implements Scenario {
+export abstract class BaseScenario implements Scenario {
   focus = new THREE.Vector3(0, 0, -400);
   focusRadius = 120;
   vehicles: Vehicle[] = [];
@@ -300,7 +300,7 @@ abstract class BaseScenario implements Scenario {
   }
 }
 
-const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+export const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 // =============================================================== 1. TANGIER
 
@@ -308,9 +308,14 @@ class TangierPort extends BaseScenario {
   private boat: Vehicle;
   private waterMat: THREE.MeshStandardMaterial;
   private normal: THREE.Texture;
+  /** chapter 7: ground assault through the container rows */
+  private raid: boolean;
+  private reached = 0;
 
-  constructor(ctx: ScenarioCtx) {
+  constructor(ctx: ScenarioCtx, raid = false) {
     super(ctx);
+    this.raid = raid;
+    if (raid) this.detectionMul = 0;
     const { world } = ctx;
     world.height = (_x, z) => (z > -262 ? 0 : -60);
     world.water = -1;
@@ -414,7 +419,7 @@ class TangierPort extends BaseScenario {
     const boatMats = createVehicleMaterials("#1a1c20", 0.35);
     Object.values(boatMats).forEach((m) => this.mat(m));
     this.boat = new Vehicle(
-      { kind: "boat", path: [v3(30, -0.6, -272), v3(-20, -0.6, -300), v3(-110, -0.6, -390), v3(-240, -0.6, -560), v3(-380, -0.6, -820)], speed: 9, delay: 32, tag: "boat", engineShots: Math.max(1, ctx.loadout.engineShots - 1) },
+      { kind: "boat", path: [v3(30, -0.6, -272), v3(-20, -0.6, -300), v3(-110, -0.6, -390), v3(-240, -0.6, -560), v3(-380, -0.6, -820)], speed: 9, delay: raid ? 9999 : 32, tag: "boat", engineShots: raid ? 4 : Math.max(1, ctx.loadout.engineShots - 1) },
       boatMats,
     );
     this.boat.group.rotation.y = -Math.PI / 2;
@@ -423,11 +428,46 @@ class TangierPort extends BaseScenario {
 
     // smugglers + dock guards
     const g = ctx.guards;
-    g.add({ pos: v3(20, 0, -252), waypoints: [v3(20, 0, -252), v3(55, 0, -250), v3(40, 0, -236)], outfit: 0, tag: "smuggler", cover: v3(45, 0, -232) });
-    g.add({ pos: v3(-30, 0, -240), waypoints: [v3(-30, 0, -240), v3(5, 0, -254), v3(-14, 0, -228)], outfit: 0, tag: "smuggler", cover: v3(-28, 0, -236) });
-    g.add({ pos: v3(0, 0, 0), outfit: 0, tag: "smuggler", attach: { vehicle: this.boat, local: v3(0.5, 0.95, -1.8), yaw: Math.PI } });
-    g.add({ pos: v3(-80, 0, -150), waypoints: [v3(-80, 0, -150), v3(-80, 0, -205), v3(-40, 0, -205)], outfit: 0, tag: "guard", cover: v3(-75, 0, -165) });
-    g.add({ pos: v3(90, 0, -210), waypoints: [v3(90, 0, -210), v3(120, 0, -150), v3(60, 0, -150)], outfit: 0, tag: "guard", cover: v3(100, 0, -165) });
+    if (raid) {
+      // standing on the nearest real container stack (never floating)
+      const top = (x: number, z: number) => {
+        let best = slots[0].p;
+        let bd = Infinity;
+        for (const sl of slots) {
+          const d = Math.hypot(sl.p.x - x, sl.p.z - z) - sl.p.y * 0.01;
+          if (d < bd || (Math.abs(d - bd) < 0.5 && sl.p.y > best.y)) {
+            bd = d;
+            best = sl.p;
+          }
+        }
+        let y = 0;
+        for (const sl of slots) if (sl.p.x === best.x && sl.p.z === best.z) y = Math.max(y, sl.p.y + 1.3);
+        return v3(best.x, y, best.z);
+      };
+      const add = (zone: number, p: THREE.Vector3, cover?: THREE.Vector3, tag = "guard") => g.add({ pos: p, zone, outfit: 0, tag, cover: cover ?? null, yaw: 0 });
+      add(0, v3(9, 0, -113), v3(10, 0, -117));
+      add(0, v3(-16, 0, -114), v3(-13, 0, -118));
+      add(0, top(-25, -125));
+      add(0, v3(2, 0, -133), v3(3, 0, -131));
+      add(1, v3(-24, 0, -136), v3(-22, 0, -140));
+      add(1, v3(17, 0, -134), v3(15, 0, -139));
+      add(1, top(14, -145));
+      add(1, v3(-2, 0, -156), v3(-3, 0, -152));
+      add(2, v3(-20, 0, -176), v3(-18, 0, -180));
+      add(2, v3(13, 0, -174), v3(12, 0, -179));
+      add(2, top(-12, -185));
+      add(2, v3(2, 0, -194), v3(3, 0, -197));
+      add(3, v3(20, 0, -252), v3(34, 0, -244), "smuggler");
+      add(3, v3(-30, 0, -240), v3(-22, 0, -232), "smuggler");
+      add(3, v3(-8, 0, -250), v3(-9, 0, -244), "smuggler");
+      g.add({ pos: v3(0, 0, 0), zone: 3, outfit: 0, tag: "smuggler", attach: { vehicle: this.boat, local: v3(0.5, 0.95, -1.8), yaw: Math.PI } });
+    } else {
+      g.add({ pos: v3(20, 0, -252), waypoints: [v3(20, 0, -252), v3(55, 0, -250), v3(40, 0, -236)], outfit: 0, tag: "smuggler", cover: v3(45, 0, -232) });
+      g.add({ pos: v3(-30, 0, -240), waypoints: [v3(-30, 0, -240), v3(5, 0, -254), v3(-14, 0, -228)], outfit: 0, tag: "smuggler", cover: v3(-28, 0, -236) });
+      g.add({ pos: v3(0, 0, 0), outfit: 0, tag: "smuggler", attach: { vehicle: this.boat, local: v3(0.5, 0.95, -1.8), yaw: Math.PI } });
+      g.add({ pos: v3(-80, 0, -150), waypoints: [v3(-80, 0, -150), v3(-80, 0, -205), v3(-40, 0, -205)], outfit: 0, tag: "guard", cover: v3(-75, 0, -165) });
+      g.add({ pos: v3(90, 0, -210), waypoints: [v3(90, 0, -210), v3(120, 0, -150), v3(60, 0, -150)], outfit: 0, tag: "guard", cover: v3(100, 0, -165) });
+    }
 
     this.barrels = new Barrels([v3(62, 0, -246), v3(63, 0, -247.2), v3(61.6, 0, -248), v3(-8, 0, -245), v3(-9.2, 0, -244.5), v3(-150, 0, -230)]);
     this.add(this.barrels.mesh);
@@ -450,8 +490,28 @@ class TangierPort extends BaseScenario {
     this.addWisps(v3(0, 0, -330), v3(640, 5, 260), 60, "#6f8096", 0.2, 46, v3(1.2, 0, 0.4));
   }
 
+  private zoneLeft(z: number) {
+    return this.ctx.guards.guards.filter((g) => g.alive && g.zone === z && g.tag !== "hostage").length;
+  }
+
+  onEvent(e: string, ref?: unknown) {
+    if (e === "advance" && this.raid) {
+      this.reached = ref as number;
+      // the crew hears the firefight and starts the outboard
+      if (this.reached >= 2 && this.boat.state === "waiting") this.boat.delay = Math.min(this.boat.delay, 30);
+    }
+  }
+
   objectives(): ObjectiveView[] {
     const b = this.boat;
+    if (this.raid) {
+      const rows = this.zoneLeft(0) + this.zoneLeft(1) + this.zoneLeft(2);
+      return [
+        { id: "rows", label: "نظّف صفوف الكونتونيرات", state: rows === 0 ? "done" : "active", progress: `${12 - rows}/12` },
+        { id: "quay", label: "وصل للرصيف", state: this.reached >= 3 ? "done" : "active" },
+        { id: "engine", label: "عطّل محرك الزودياك", state: b.state === "disabled" || b.state === "destroyed" ? "done" : b.state === "arrived" ? "failed" : "active", progress: b.state === "waiting" ? "واقفة" : `${Math.round(b.progress * 100)}%` },
+      ];
+    }
     const killed = 3 - this.countAlive("smuggler");
     return [
       { id: "engine", label: "عطّل محرك الزودياك", state: b.state === "disabled" || b.state === "destroyed" ? "done" : b.state === "arrived" ? "failed" : "active", progress: b.state === "waiting" ? "كيشارجيو…" : `${Math.round(b.progress * 100)}%` },
@@ -463,11 +523,19 @@ class TangierPort extends BaseScenario {
     this.tick(dt, t);
     if (this.boat.state === "arrived") this.fail("الزودياك هربت للبحر");
     const engineDone = this.boat.state === "disabled" || this.boat.state === "destroyed";
+    if (this.raid) {
+      // late-game pressure: the boat leaves anyway after 4 minutes
+      if (t > 240 && this.boat.state === "waiting") this.boat.delay = Math.min(this.boat.delay, 5);
+      const left = this.ctx.guards.guards.filter((g) => g.alive && g.tag !== "hostage").length;
+      if (engineDone && left === 0 && this.status === "running") this.status = "success";
+      return;
+    }
     if (engineDone && this.countAlive("smuggler") === 0 && this.status === "running") this.status = "success";
     // smugglers on the quay run to the boat when alerted
   }
 
   wouldFinish(hit: HitInfo) {
+    if (this.raid) return false;
     const engineDone = this.boat.state === "disabled" || this.boat.state === "destroyed";
     const left = this.countAlive("smuggler");
     if (hit.kind === "boat-engine") return left === 0 && this.boat.engineHits + 1 >= this.boat.engineShots;
@@ -1209,10 +1277,12 @@ class ToubkalBlackout extends BaseScenario {
   }
 }
 
-export function createScenario(id: MissionId, ctx: ScenarioCtx): Scenario {
+export function createScenario(id: Exclude<MissionId, "fes">, ctx: ScenarioCtx): Scenario {
   switch (id) {
     case "tangier":
       return new TangierPort(ctx);
+    case "tangier_raid":
+      return new TangierPort(ctx, true);
     case "atlas":
       return new AtlasPass(ctx);
     case "merzouga":

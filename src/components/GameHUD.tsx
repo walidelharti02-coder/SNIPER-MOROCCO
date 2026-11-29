@@ -12,6 +12,9 @@ import type { MissionDef } from "@/game/missions/missions";
 import { shareScore, submitScore } from "@/game/social/leaderboard";
 import type { Quality } from "@/game/types";
 import ScopeOverlay from "./ScopeOverlay";
+import { Crosshair, DamageLayer, RadioPanel, StatusPanel } from "./CombatHUD";
+import type { RadioState, Teammate } from "@/game/ai/teammate";
+import { WEAPON_LABEL } from "@/game/weapons/guns";
 
 const VISION_AR = { optical: "عادي", thermal: "حراري", night: "ليلي" } as const;
 const glass = "bg-black/50 backdrop-blur-md border border-white/10";
@@ -24,6 +27,8 @@ interface Props {
   city: string;
   size: { w: number; h: number };
   muted: boolean;
+  radio: RadioState | null;
+  teammate: Teammate | null;
   onMute: (m: boolean) => void;
   onExit: () => void;
   onRetry: () => void;
@@ -75,7 +80,7 @@ function TapButton({ onTap, className, children, label }: { onTap: () => void; c
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-export default function GameHUD({ engine, hud, mission, nickname, city, size, muted, onMute, onExit, onRetry, onNext }: Props) {
+export default function GameHUD({ engine, hud, mission, nickname, city, size, muted, radio, teammate, onMute, onExit, onRetry, onNext }: Props) {
   const aimRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -112,23 +117,39 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
       if (k === "z" || k === "e") engine.cycleZoom(1);
       if (k === "q") engine.cycleZoom(-1);
       if (k === "f" || k === " ") engine.fire();
+      if (k === "r") engine.reload();
+      if (k === "x") engine.switchWeapon();
+      if (k === "1") engine.switchWeapon("sniper");
+      if (k === "2") engine.switchWeapon("ar");
+      if (k === "3") engine.switchWeapon("smg");
+      if (k === "c") engine.toggleCover();
+      if (k === "g") engine.advance();
+      if (k === "t") teammate?.action("mark_targets");
+      if (k === "y") teammate?.action("engage_target");
+      if (k === "u") teammate?.action("resupply");
+      if (k === "m") teammate?.setMic(!(radio?.mic ?? true));
+    };
+    const mup = (e: MouseEvent) => {
+      if (e.button === 0) engine.trigger(false);
     };
     const kd = (e: KeyboardEvent) => onKey(e, true);
     const ku = (e: KeyboardEvent) => onKey(e, false);
     const wheel = (e: WheelEvent) => engine.cycleZoom(e.deltaY < 0 ? 1 : -1);
     const el = aimRef.current;
     document.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", mup);
     window.addEventListener("keydown", kd);
     window.addEventListener("keyup", ku);
     el?.addEventListener("wheel", wheel, { passive: true });
     return () => {
       document.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", mup);
       window.removeEventListener("keydown", kd);
       window.removeEventListener("keyup", ku);
       el?.removeEventListener("wheel", wheel);
       if (document.pointerLockElement) document.exitPointerLock();
     };
-  }, [engine]);
+  }, [engine, teammate, radio?.mic]);
 
   useEffect(() => {
     if (hud && hud.phase !== "playing" && document.pointerLockElement) document.exitPointerLock();
@@ -159,7 +180,7 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
               const req = aimRef.current?.requestPointerLock() as unknown as Promise<void> | undefined;
               req?.catch?.(() => undefined);
               drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-            } else engine.fire();
+            } else engine.trigger(true);
             return;
           }
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -177,12 +198,8 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
       />
 
       {hud.scoped && !hud.bulletCam && <ScopeOverlay hud={hud} width={size.w} height={size.h} />}
-      {!hud.scoped && !hud.bulletCam && playing && (
-        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-          <div className="h-6 w-6 rounded-full border border-white/70" />
-          <div className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500" />
-        </div>
-      )}
+      {!hud.scoped && !hud.bulletCam && playing && <Crosshair hud={hud} />}
+      {!hud.bulletCam && <DamageLayer hud={hud} size={size} />}
 
       {/* bullet cam letterbox */}
       {/* 2.39:1 anamorphic letterbox slides in during Bullet Cam */}
@@ -286,9 +303,17 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
         </div>
       )}
 
-      {/* bottom-left: breath & heart */}
+      {/* bottom-left: squad radio, health / ammo, breath & heart */}
       {playing && !hud.bulletCam && (
-        <div className="pointer-events-none absolute bottom-3 left-3 w-40 sm:w-52">
+        <div dir="ltr" className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1.5">
+          <RadioPanel radio={radio} teammate={teammate} hud={hud} />
+          <div className="w-40 sm:w-52">
+            <StatusPanel hud={hud} />
+          </div>
+        </div>
+      )}
+      {playing && !hud.bulletCam && hud.weapon === "sniper" && (
+        <div className="pointer-events-none absolute bottom-3 left-[calc(10rem+1.25rem)] w-40 sm:left-[calc(13rem+1.25rem)] sm:w-52">
           <div className={`${glass} rounded-xl px-3 py-2`}>
             <div className="flex items-center justify-between text-[11px] font-bold">
               <span>🫁 النفس</span>
@@ -307,29 +332,58 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
       {/* right-thumb controls */}
       {playing && !hud.bulletCam && (
         <div className="absolute bottom-3 right-3 flex items-end gap-2">
+          {hud.mode === "assault" && (
+            <div className="flex flex-col gap-2">
+              <TapButton
+                label="advance"
+                onTap={() => engine?.advance()}
+                className={`h-14 w-20 rounded-2xl border text-xs font-black ${hud.canAdvance ? "animate-pulse border-emerald-200/70 bg-emerald-600/85" : "border-white/10 bg-black/50 opacity-50"}`}
+              >
+                🏃 تقدّم
+                <span className="block text-[9px] opacity-80">{hud.canAdvance ? "GO" : `${hud.zoneLeft} باقي`}</span>
+              </TapButton>
+              <TapButton label="cover" onTap={() => engine?.toggleCover()} className={`h-16 w-20 rounded-2xl border text-xs font-black ${hud.inCover ? "border-sky-200/60 bg-sky-600/80" : "border-white/10 bg-black/50"}`}>
+                🛡 تخبّى
+                <span className="block text-[9px] opacity-80">COVER</span>
+              </TapButton>
+            </div>
+          )}
           <div className="flex flex-col gap-2">
-            <TapButton label="vision" onTap={() => engine?.cycleVision()} className={`${glass} h-14 w-20 rounded-2xl text-xs font-black ${hud.visions.length < 2 ? "opacity-40" : ""}`}>
+            {hud.weapons.length > 1 && (
+              <TapButton label="switch weapon" onTap={() => engine?.switchWeapon()} className={`${glass} h-12 w-20 rounded-2xl text-xs font-black`}>
+                🔁 {WEAPON_LABEL[hud.weapon].icon}
+                <span className="block text-[9px] opacity-70">{WEAPON_LABEL[hud.weapons[(hud.weapons.indexOf(hud.weapon) + 1) % hud.weapons.length]].fr}</span>
+              </TapButton>
+            )}
+            <TapButton label="vision" onTap={() => engine?.cycleVision()} className={`${glass} h-12 w-20 rounded-2xl text-xs font-black ${hud.visions.length < 2 ? "opacity-40" : ""}`}>
               👁 {VISION_AR[hud.vision]}
               <span className="block text-[9px] opacity-70">VISION</span>
             </TapButton>
-            <HoldButton label="hold breath" onChange={(d) => engine?.holdBreath(d)} className={`h-16 w-20 rounded-2xl border border-sky-200/40 text-xs font-black ${hud.holding ? "bg-sky-500/80" : "bg-sky-700/60"}`}>
-              🫁 كتم النفس
-              <span className="block text-[9px] opacity-80">HOLD · 0.45x</span>
-            </HoldButton>
+            {hud.weapon === "sniper" ? (
+              <HoldButton label="hold breath" onChange={(d) => engine?.holdBreath(d)} className={`h-14 w-20 rounded-2xl border border-sky-200/40 text-xs font-black ${hud.holding ? "bg-sky-500/80" : "bg-sky-700/60"}`}>
+                🫁 كتم النفس
+                <span className="block text-[9px] opacity-80">HOLD · 0.45x</span>
+              </HoldButton>
+            ) : (
+              <TapButton label="reload" onTap={() => engine?.reload()} className={`h-14 w-20 rounded-2xl border border-amber-200/40 text-xs font-black ${hud.reloading ? "bg-amber-500/80" : "bg-amber-700/60"}`}>
+                ⟳ عمّر
+                <span className="block text-[9px] opacity-80">RELOAD</span>
+              </TapButton>
+            )}
           </div>
           <div className="flex flex-col items-center gap-2">
-            <TapButton label="zoom" onTap={() => engine?.cycleZoom(1)} className={`${glass} h-14 w-20 rounded-2xl text-sm font-black`}>
-              🔭 {hud.zoom}x
-              <span className="block text-[9px] opacity-70">ZOOM</span>
+            <TapButton label="zoom" onTap={() => engine?.cycleZoom(1)} className={`${glass} h-14 w-20 rounded-2xl text-sm font-black ${hud.weapon !== "sniper" && hud.ads ? "bg-red-600/70" : ""}`}>
+              {hud.weapon === "sniper" ? `🔭 ${hud.zoom}x` : "🎯 ADS"}
+              <span className="block text-[9px] opacity-70">{hud.weapon === "sniper" ? "ZOOM" : `${hud.zoom}x`}</span>
             </TapButton>
-            <TapButton
+            <HoldButton
               label="fire"
-              onTap={() => engine?.fire()}
-              className={`h-24 w-24 rounded-full border-4 text-lg font-black shadow-[0_0_30px_rgba(220,38,38,0.6)] ${hud.bolting ? "border-white/20 bg-red-900/60" : "border-red-200/60 bg-red-600/85"}`}
+              onChange={(d) => engine?.trigger(d)}
+              className={`h-24 w-24 rounded-full border-4 text-lg font-black shadow-[0_0_30px_rgba(220,38,38,0.6)] ${hud.bolting || hud.reloading ? "border-white/20 bg-red-900/60" : "border-red-200/60 bg-red-600/85"}`}
             >
               إطلاق
-              <span className="block text-[10px] tracking-widest">FIRE</span>
-            </TapButton>
+              <span className="block text-[10px] tracking-widest">{hud.weapon === "sniper" ? "FIRE" : "AUTO"}</span>
+            </HoldButton>
           </div>
         </div>
       )}

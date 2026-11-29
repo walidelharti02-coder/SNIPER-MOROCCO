@@ -1,6 +1,6 @@
 // Shared game-wide types.
 
-export type MissionId = "tangier" | "atlas" | "merzouga" | "casablanca" | "toubkal";
+export type MissionId = "tangier" | "atlas" | "merzouga" | "casablanca" | "toubkal" | "fes" | "tangier_raid";
 export type VisionMode = "optical" | "thermal" | "night";
 export type Quality = "Ultra" | "High" | "Medium";
 export type RifleId = "m24" | "ghost" | "sahara";

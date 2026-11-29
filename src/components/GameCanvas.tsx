@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ArmoryState } from "@/game/armory";
 import type { TacticalAudio } from "@/game/audio/tacticalAudio";
 import { AtlasHawkEngine, type HudState } from "@/game/engine";
+import { loadGemini } from "@/game/ai/geminiLive";
+import { Teammate, type RadioState } from "@/game/ai/teammate";
 import { missionById } from "@/game/missions/missions";
 import type { MissionId, Quality } from "@/game/types";
 import GameHUD from "./GameHUD";
@@ -39,6 +41,8 @@ export default function GameCanvas({ missionId, armory, quality, audio, onExit, 
   const [error, setError] = useState<string | null>(null);
   const [run, setRun] = useState(0);
   const [muted, setMuted] = useState(audio.muted);
+  const [mate, setMate] = useState<Teammate | null>(null);
+  const [radio, setRadio] = useState<RadioState | null>(null);
   const reported = useRef(false);
   const init = useRef({ armory, quality });
 
@@ -51,8 +55,9 @@ export default function GameCanvas({ missionId, armory, quality, audio, onExit, 
     canvas.className = "absolute inset-0 block h-full w-full";
     el.prepend(canvas);
     let eng: AtlasHawkEngine | null = null;
+    let tm: Teammate | null = null;
     try {
-      eng = new AtlasHawkEngine(canvas, { missionId, armory: init.current.armory, quality: init.current.quality, audio, onHud: setHud });
+      eng = new AtlasHawkEngine(canvas, { missionId, armory: init.current.armory, quality: init.current.quality, audio, onHud: setHud, onTeamEvent: (e) => tm?.onEvent(e) });
     } catch (e) {
       console.error(e);
       setError(e instanceof Error ? e.message : "WebGL indisponible");
@@ -69,9 +74,18 @@ export default function GameCanvas({ missionId, armory, quality, audio, onExit, 
     ro.observe(el);
     eng.start();
     setEngine(eng);
+    // "صقر 2": Gemini Live voice squadmate (offline radio without a key)
+    tm = new Teammate(eng, missionById(missionId), loadGemini(), init.current.armory.nickname);
+    const unsub = tm.subscribe(setRadio);
+    tm.start();
+    setMate(tm);
     (window as unknown as { __atlasHawk?: AtlasHawkEngine }).__atlasHawk = eng;
     return () => {
       ro.disconnect();
+      unsub();
+      tm?.dispose();
+      tm = null;
+      setMate(null);
       eng?.dispose();
       canvas.remove();
       setEngine(null);
@@ -105,6 +119,8 @@ export default function GameCanvas({ missionId, armory, quality, audio, onExit, 
           city={armory.city}
           size={size}
           muted={muted}
+          radio={radio}
+          teammate={mate}
           onMute={(m) => {
             setMuted(m);
             audio.setMuted(m);
