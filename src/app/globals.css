@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-cairo), "Segoe UI", Tahoma, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #0a0606;
+  color: #fff;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+button {
+  cursor: pointer;
+}
+
+.hawk-bg {
+  background:
+    radial-gradient(1200px 600px at 80% -10%, rgba(220, 38, 38, 0.22), transparent 60%),
+    radial-gradient(900px 500px at 0% 110%, rgba(245, 158, 11, 0.12), transparent 60%),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 2px, transparent 2px 14px),
+    #0a0606;
+}
+
+.hawk-card {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.4));
+}
+.hawk-card[data-env="port"] {
+  background: linear-gradient(160deg, #10203a, #05070f 70%);
+}
+.hawk-card[data-env="pass"] {
+  background: linear-gradient(160deg, #5b7899, #2c3238 70%);
+}
+.hawk-card[data-env="desert"] {
+  background: linear-gradient(160deg, #f29a4a, #5b2f1a 70%);
+}
+.hawk-card[data-env="rooftops"] {
+  background: linear-gradient(160deg, #3a1a4a, #070a12 70%);
+}
+.hawk-card[data-env="facility"] {
+  background: linear-gradient(160deg, #0b1224, #020308 70%);
+}
+
+@keyframes hawk-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hawk-pop {
+  animation: hawk-pop 0.22s ease-out;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Atlas Hawk: Sniper 2026 — صقر الأطلس: القناص",
+  "short_name": "Atlas Hawk",
+  "description": "Mobile-first 3D tactical sniper game set in Morocco.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a0606",
+  "theme_color": "#0a0606",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

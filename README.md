@@ -1,0 +1,51 @@
+# Atlas Hawk: Sniper 2026 — صقر الأطلس: القناص
+
+Mobile-first 3D tactical sniper web game set in Morocco. 5 story missions, real ballistics,
+optical / thermal / night-vision scope, slow-motion Bullet Cam, armory, national leaderboard.
+
+**Stack:** Next.js 15 (App Router) · TypeScript strict · Tailwind CSS v4 · pure `three` · PWA manifest · Google Font Cairo (`next/font`).
+
+## Run
+
+```bash
+npm install
+npm run dev            # http://localhost:3000
+npm run build && npm start
+```
+
+Checks: `npx tsc --noEmit` · `npm run lint` · `npm run build`.
+The WebGL game is loaded with `next/dynamic(..., { ssr: false })`, so the server build never touches `window`/`document`.
+
+## Deploy (Vercel)
+
+Import the repo (framework preset: Next.js). Optional env vars — see `.env.example`:
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Live national leaderboard ("ترتيب القناصة") |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (run `supabase/schema.sql` first) |
+
+Without them the leaderboard uses `localStorage` + seeded rival snipers. `NEXT_PUBLIC_*` values are inlined at build time → redeploy after adding them.
+
+## Missions
+
+| # | Mission | Key mechanic |
+| --- | --- | --- |
+| 1 | الفصل 1 — ميناء الضباب (Tangier Night Port) | Disable the speedboat engine before it escapes + 3 smugglers |
+| 2 | الفصل 2 — ممر العاصفة (Tizi n'Tichka) | Stop 3 armored trucks (tires / engine) at 600–850 m in a 9 m/s crosswind |
+| 3 | الفصل 3 — شبح الرمال (Merzouga) | Thermal vision through a sandstorm, protect the hostage extraction |
+| 4 | الفصل 4 — سطوح كازا (Casablanca) | Protect the VIP convoy; shots during thunder are fully masked |
+| 5 | الفصل 5 — الظلام التام (Toubkal) | Shoot the transformer → blackout → night vision, clear 8 guards |
+
+## Controls
+
+- **Mobile:** drag anywhere to aim (precision scales with zoom) · right thumb: **إطلاق FIRE**, **ZOOM** (1x/4x/8x/16x), **كتم النفس HOLD BREATH** (0.45x time, steady scope, heartbeat), **VISION** (عادي / حراري / ليلي).
+- **Desktop:** click to lock the mouse, then move to aim · left-click fire · right-click / wheel zoom · Shift hold breath · V vision · Esc release.
+
+## Systems
+
+- **Ballistics** (`src/game/ballistics.ts`): muzzle velocity, quadratic drag relative to the wind (gravity drop + crosswind drift), 1/600 s swept-segment substeps; guards use head-sphere + body-capsule hitboxes, vehicles have engine / tire / body zones, plus barrels & transformer. The scope shows the solved point of impact, mil-dot elevation ticks, live laser range and wind.
+- **Rendering:** HDR scene → one post pass (ACES, scope chromatic edge, sunset god-rays, lightning, iron-bow thermal, phosphor NVG). Instanced guards / containers / rocks / barrels, merged static geometry, GPU-animated weather — measured 17–42 draw calls per frame across the missions in headless tests. Quality tiers Ultra / High / Medium cap DPR 2 / 1.5 / 1 with automatic resolution fallback below 45 FPS.
+- **GLB pipeline** (`src/game/assets/glbLoader.ts`): drop `public/models/weapons/{atlas-m24,ghost-v9,sahara-50}.glb` and `public/models/characters/guard.glb` (optional `idle` / `patrol` / `alert` animations) — Draco supported, auto-scaled, y = 0 aligned, upgraded to clearcoat PBR. Missing files keep the procedural models.
+- **Audio** (`src/game/audio/tacticalAudio.ts`): fully procedural Web Audio.
+- **Armory** (`src/game/armory.ts`): Atlas-M24, Ghost-V9 (suppressed), Sahara-50 (anti-materiel, all vision modes) + Scope / Breath / Suppressor / AP upgrades, saved in `localStorage`. Daily contract with DH bonus.
