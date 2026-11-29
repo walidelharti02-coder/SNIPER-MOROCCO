@@ -5,6 +5,8 @@
 
 import * as THREE from "three";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { MissionId } from "../types";
 
 export type PbrName =
@@ -150,4 +152,167 @@ export function disposePbrCache() {
     }),
   );
   cache.clear();
+}
+
+// ---------------------------------------------------------------- CC0 props
+
+
+export type PropName = "barrel_03" | "wooden_military_crate" | "concrete_road_barrier" | "namaqualand_boulder_02" | "portable_searchlight";
+
+export interface Prop {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+}
+
+const gltf = new GLTFLoader();
+const props = new Map<PropName, Promise<Prop | null>>();
+
+/** decimated LOD glTF → one merged geometry + one PBR material (instancing-ready) */
+export function loadProp(name: PropName): Promise<Prop | null> {
+  let p = props.get(name);
+  if (!p) {
+    p = gltf
+      .loadAsync(`/assets/models/${name}/lod.gltf`)
+      .then((g) => {
+        const geos: THREE.BufferGeometry[] = [];
+        let material: THREE.MeshStandardMaterial | null = null;
+        g.scene.updateMatrixWorld(true);
+        g.scene.traverse((n) => {
+          if (!(n instanceof THREE.Mesh)) return;
+          const m = (Array.isArray(n.material) ? n.material[0] : n.material) as THREE.MeshStandardMaterial;
+          if (m.transparent || /glass/i.test(m.name)) return;
+          material ??= m;
+          const geo = (n.geometry.index ? n.geometry.toNonIndexed() : n.geometry.clone()).applyMatrix4(n.matrixWorld);
+          for (const k of Object.keys(geo.attributes)) if (!["position", "normal", "uv"].includes(k)) geo.deleteAttribute(k);
+          geos.push(geo);
+        });
+        const geometry = geos.length ? mergeGeometries(geos, false) : null;
+        geos.forEach((x) => x.dispose());
+        if (!geometry || !material) return null;
+        const mat = material as THREE.MeshStandardMaterial;
+        for (const t of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) if (t) t.anisotropy = maxAniso;
+        return { geometry, material: mat };
+      })
+      .catch(() => null);
+    props.set(name, p);
+  }
+  return p;
+}
+
+/**
+ * Swap an InstancedMesh's primitive placeholder for a real CC0 prop: the prop
+ * is scaled uniformly to the placeholder's height, centred on it, and keeps
+ * every instance transform — still exactly one draw call.
+ */
+export function upgradeInstanced(
+  mesh: THREE.InstancedMesh,
+  name: PropName,
+  o: { tint?: string; heat?: (m: THREE.MeshStandardMaterial) => THREE.Material; fit?: "height" | "max"; rotateY?: number } = {},
+) {
+  void loadProp(name).then((prop) => {
+    if (!prop) return;
+    const ph = mesh.geometry;
+    ph.computeBoundingBox();
+    const target = ph.boundingBox!.clone();
+    const geo = prop.geometry.clone();
+    if (o.rotateY) geo.rotateY(o.rotateY);
+    geo.computeBoundingBox();
+    const src = geo.boundingBox!;
+    const ts = target.getSize(new THREE.Vector3());
+    const ss = src.getSize(new THREE.Vector3());
+    const s = o.fit === "max" ? Math.max(ts.x, ts.y, ts.z) / Math.max(ss.x, ss.y, ss.z) : ts.y / Math.max(1e-6, ss.y);
+    const sc = src.getCenter(new THREE.Vector3());
+    const tc = target.getCenter(new THREE.Vector3());
+    geo.translate(-sc.x, -src.min.y, -sc.z).scale(s, s, s).translate(tc.x, target.min.y, tc.z);
+    geo.computeBoundingSphere();
+    const mat = prop.material.clone();
+    if (o.tint) mat.color.set(o.tint);
+    mesh.geometry = geo;
+    mesh.material = o.heat ? o.heat(mat) : mat;
+    ph.dispose();
+  });
+}
+
+// ---------------------------------------------------------------- prefetch
+
+const MISSION_TEXTURES: Record<MissionId, PbrName[]> = {
+  tangier: ["brushed_concrete", "corrugated_iron_02"],
+  atlas: ["aerial_rocks_02", "asphalt_02"],
+  merzouga: ["aerial_sand", "patterned_clay_plaster"],
+  casablanca: ["asphalt_02", "brushed_concrete"],
+  toubkal: ["snow_02", "aerial_rocks_02", "brushed_concrete"],
+};
+
+const MISSION_PROPS: Record<MissionId, PropName[]> = {
+  tangier: ["barrel_03", "wooden_military_crate", "concrete_road_barrier"],
+  atlas: ["namaqualand_boulder_02"],
+  merzouga: ["barrel_03", "namaqualand_boulder_02"],
+  casablanca: ["concrete_road_barrier"],
+  toubkal: ["barrel_03", "wooden_military_crate", "concrete_road_barrier", "namaqualand_boulder_02", "portable_searchlight"],
+};
+
+function propFiles(name: PropName): string[] {
+  const tex = (k: string) => `/assets/models/${name}/textures/${name === "namaqualand_boulder_02" ? "namaqualand_boulder_02" : name}_${k}_1k.jpg`;
+  return [`/assets/models/${name}/lod.gltf`, `/assets/models/${name}/lod.bin`, tex("diff"), tex("nor_gl"), tex("arm")];
+}
+
+/** every file one mission needs — downloaded on demand, never at menu load */
+export function missionManifest(id: MissionId, res: "1k" | "2k"): string[] {
+  const urls = [`/assets/hdri/${id}_${res}.hdr`];
+  for (const t of MISSION_TEXTURES[id]) urls.push(`/assets/textures/${t}/diff.jpg`, `/assets/textures/${t}/nor.jpg`, `/assets/textures/${t}/rough.jpg`);
+  for (const p of MISSION_PROPS[id]) urls.push(...propFiles(p));
+  urls.push(...RIFLE_FILES);
+  if (id === "tangier") urls.push("/assets/water/waternormals.jpg");
+  return urls;
+}
+
+export const RIFLE_DIR = "/assets/models/bolt_action_rifle_7_62";
+const RIFLE_FILES = [
+  `${RIFLE_DIR}/bolt_action_rifle_7_62.gltf`,
+  `${RIFLE_DIR}/bolt_action_rifle_7_62.bin`,
+  ...["", "_accesories"].flatMap((p) => ["diff", "nor_gl", "arm"].map((k) => `${RIFLE_DIR}/textures/bolt_action_rifle_7_62${p}_${k}_1k.jpg`)),
+];
+
+/**
+ * Warm the HTTP cache for a mission while the player reads the briefing.
+ * Streams each file to report byte-accurate progress (0…1). Never throws.
+ */
+export async function prefetchMission(id: MissionId, res: "1k" | "2k", onProgress: (p: number) => void, signal?: AbortSignal): Promise<void> {
+  const urls = missionManifest(id, res);
+  const sizes = new Map<string, number>();
+  const loaded = new Map<string, number>();
+  const report = () => {
+    const total = urls.reduce((a, u) => a + (sizes.get(u) ?? 400_000), 0);
+    const done = urls.reduce((a, u) => a + (loaded.get(u) ?? 0), 0);
+    onProgress(Math.min(1, done / Math.max(1, total)));
+  };
+  await Promise.all(
+    urls.map(async (u) => {
+      try {
+        const res2 = await fetch(u, { signal });
+        const len = Number(res2.headers.get("content-length") ?? 0);
+        if (len) sizes.set(u, len);
+        const reader = res2.body?.getReader();
+        if (!reader) {
+          await res2.arrayBuffer();
+          loaded.set(u, sizes.get(u) ?? 400_000);
+        } else {
+          let got = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            got += value.byteLength;
+            loaded.set(u, got);
+            report();
+          }
+          sizes.set(u, Math.max(got, sizes.get(u) ?? 0));
+          loaded.set(u, got);
+        }
+      } catch {
+        loaded.set(u, sizes.get(u) ?? 400_000);
+      }
+      report();
+    }),
+  );
+  onProgress(1);
 }

@@ -14,8 +14,38 @@ import type { HitInfo, MissionId, ObjectiveView, QualityProfile } from "../types
 import { Barrels, createVehicleMaterials, Floodlights, Transformer, Vehicle, type Guard, type GuardSystem } from "../world/actors";
 import { MergeBuilder, type StaticWorld } from "../world/structures";
 import { buildTerrain, upgradeTerrain } from "../world/terrain";
-import { applyPBR } from "../graphics/assetLibrary";
+import { applyPBR, upgradeInstanced, type PropName } from "../graphics/assetLibrary";
+import { FogWisps, LightShafts, ShoreFoam } from "../effects/atmosphere";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+/** Tangier ocean: gentle vertex swell + second, counter-scrolling normal layer */
+function oceanify(mat: THREE.MeshStandardMaterial) {
+  const uTime = { value: 0 };
+  mat.userData.uTime = uTime;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    shader.uniforms.uOceanTime = uTime;
+    shader.vertexShader = "uniform float uOceanTime;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      transformed.y += sin(position.x * 0.045 + uOceanTime * 0.9) * 0.22 + sin(position.z * 0.07 - uOceanTime * 1.3) * 0.16 + sin((position.x + position.z) * 0.13 + uOceanTime * 1.9) * 0.06;`,
+    );
+    shader.fragmentShader = "uniform float uOceanTime;\n" + shader.fragmentShader.replace(
+      "#include <normal_fragment_maps>",
+      `#ifdef USE_NORMALMAP_TANGENTSPACE
+        vec3 nA = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+        vec3 nB = texture2D( normalMap, vNormalMapUv * 1.73 + vec2(-uOceanTime * 0.011, uOceanTime * 0.007) ).xyz * 2.0 - 1.0;
+        vec3 mapN = normalize(vec3((nA.xy + nB.xy * 0.7) * normalScale, 1.0));
+        normal = normalize( tbn * mapN );
+      #else
+        #include <normal_fragment_maps>
+      #endif`,
+    );
+    prev.call(mat, shader, renderer);
+  };
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${prevKey()}|ocean`;
+}
 
 /** world-space puddle / wet-sheen variation on top of any PBR roughness */
 function wetVariation(mat: THREE.MeshStandardMaterial, scale: number) {
@@ -81,6 +111,8 @@ export interface Scenario {
   onEvent(e: "blackout" | "vehicle-disabled" | "vehicle-destroyed" | "guard-killed", ref?: unknown): void;
   /** would this hit complete the mission (bullet-cam trigger) */
   wouldFinish(hit: HitInfo): boolean;
+  /** hide colour-only atmosphere (shafts, wisps) in thermal optics */
+  setThermal(on: boolean): void;
   dispose(): void;
 }
 
@@ -99,6 +131,9 @@ abstract class BaseScenario implements Scenario {
   thunderMask = false;
   protected disposables: { dispose: () => void }[] = [];
   protected animated: ((dt: number, t: number) => void)[] = [];
+  protected shafts: LightShafts | null = null;
+  protected wisps: FogWisps | null = null;
+  protected shaftIntensity = 1;
 
   constructor(protected ctx: ScenarioCtx) {}
 
@@ -137,8 +172,49 @@ abstract class BaseScenario implements Scenario {
     this.failReason = reason;
   }
 
+  setThermal(on: boolean) {
+    this.wisps?.setVisible(!on);
+    this.shafts?.setIntensity(on ? 0 : this.shaftIntensity);
+  }
+
+  protected addShafts(max: number) {
+    this.shafts = this.track(new LightShafts(max));
+    this.add(this.shafts.mesh);
+    return this.shafts;
+  }
+
+  protected addWisps(center: THREE.Vector3, size: THREE.Vector3, count: number, color: string, opacity: number, sprite: number, drift: THREE.Vector3) {
+    const h = this.ctx.world.height ?? (() => 0);
+    this.wisps = this.track(new FogWisps(center, size, Math.max(8, Math.floor(count * this.ctx.quality.particles)), color, opacity, sprite, drift, h));
+    this.add(this.wisps.points);
+  }
+
+  /** CC0 prop instances: primitive placeholder now, photoscanned model when loaded — 1 draw call */
+  protected props(name: PropName, size: THREE.Vector3, items: { p: THREE.Vector3; yaw: number }[], o: { tint?: string; heat?: number; collide?: boolean; color?: string } = {}) {
+    const geo = new THREE.BoxGeometry(size.x, size.y, size.z).translate(0, size.y / 2, 0);
+    const heat = o.heat ?? 0.2;
+    const mat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: o.color ?? "#6b6a63", roughness: 0.85 }), heat));
+    const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, items.length));
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    items.forEach((it, i) => {
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.yaw);
+      inst.setMatrixAt(i, m4.compose(it.p, q, new THREE.Vector3(1, 1, 1)));
+      if (o.collide !== false) this.ctx.world.addBox(it.p.clone().add(new THREE.Vector3(0, size.y / 2, 0)), size.clone().multiplyScalar(0.5), it.yaw);
+    });
+    inst.count = items.length;
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    this.add(inst);
+    upgradeInstanced(inst, name, { tint: o.tint, heat: (m) => this.mat(withHeat(m, heat)) });
+    this.disposables.push({ dispose: () => inst.geometry.dispose() });
+    return inst;
+  }
+
   protected tick(dt: number, t: number) {
     this.animated.forEach((f) => f(dt, t));
+    this.shafts?.update(t);
+    this.wisps?.update(t);
     for (const v of this.vehicles) {
       v.update(dt, t);
       if ((v.state === "disabled" || v.state === "destroyed") && Math.random() < dt * 12) this.ctx.fx.smokeFrom(v.enginePoint().add(new THREE.Vector3(0, 0.8, 0)), true);
@@ -177,6 +253,8 @@ abstract class BaseScenario implements Scenario {
     inst.castShadow = true;
     inst.receiveShadow = true;
     this.add(inst);
+    upgradeInstanced(inst, "namaqualand_boulder_02", { fit: "max", tint: color, heat: (mm) => this.mat(withHeat(mm, heat)) });
+    this.disposables.push({ dispose: () => inst.geometry.dispose() });
     return inst;
   }
 
@@ -311,7 +389,7 @@ class TangierPort extends BaseScenario {
     // animated sea: glossy PBR water reflecting the HDRI (no extra reflection render pass)
     this.normal = this.track(waterNormal());
     this.normal.repeat.set(60, 60);
-    this.waterMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#0b2633", roughness: 0.16, metalness: 0.2, envMapIntensity: 0.55, normalMap: this.normal, normalScale: new THREE.Vector2(0.6, 0.6) }), 0.2));
+    this.waterMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#0b2633", roughness: 0.48, metalness: 0.05, envMapIntensity: 0.14, normalMap: this.normal, normalScale: new THREE.Vector2(0.6, 0.6) }), 0.2));
     new THREE.TextureLoader().load("/assets/water/waternormals.jpg", (t) => {
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(80, 80);
@@ -320,9 +398,16 @@ class TangierPort extends BaseScenario {
       this.waterMat.needsUpdate = true;
       this.normal = t;
     });
-    const waterMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(3000, 2000).rotateX(-Math.PI / 2)), this.waterMat);
+    oceanify(this.waterMat);
+    const waterMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(3000, 2000, 150, 100).rotateX(-Math.PI / 2)), this.waterMat);
     waterMesh.position.set(0, -1, -1262);
     this.add(waterMesh);
+    const foam = this.track(new ShoreFoam(-450, 450, -262.5, 9, -0.8));
+    this.add(foam.mesh);
+    this.animated.push((_dt, t) => {
+      foam.update(t);
+      (this.waterMat.userData.uTime as { value: number }).value = t;
+    });
     this.animated.push((_dt, t) => this.normal.offset.set(t * 0.01, t * 0.006));
 
     // smuggling speedboat
@@ -346,6 +431,23 @@ class TangierPort extends BaseScenario {
 
     this.barrels = new Barrels([v3(62, 0, -246), v3(63, 0, -247.2), v3(61.6, 0, -248), v3(-8, 0, -245), v3(-9.2, 0, -244.5), v3(-150, 0, -230)]);
     this.add(this.barrels.mesh);
+
+    // smuggled cargo crates + concrete quay barriers (photoscanned CC0)
+    const crates: { p: THREE.Vector3; yaw: number }[] = [];
+    for (const [cx, cz] of [[34, -244], [-22, -232], [74, -228], [-60, -246]] as const)
+      for (let k = 0; k < 6; k++) crates.push({ p: v3(cx + (k % 3) * 1.3, Math.floor(k / 3) * 0.75, cz + (k % 2) * 0.2), yaw: (k * 0.4) % 1 });
+    this.props("wooden_military_crate", v3(1.2, 0.75, 0.75), crates, { heat: 0.2 });
+    const barriers: { p: THREE.Vector3; yaw: number }[] = [];
+    for (let x = -240; x <= 240; x += 7) if (Math.abs(x - 30) > 18) barriers.push({ p: v3(x, 0, -257.5), yaw: 0 });
+    this.props("concrete_road_barrier", v3(2.2, 0.85, 0.6), barriers, { heat: 0.14 });
+
+    // volumetric lamp shafts + harbor mist
+    const sh = this.addShafts(12);
+    for (const x of [-110, 0, 110]) sh.add(v3(x, 45.6, -305), v3(x + 6, -1, -300), 0.3, "#ffb35a", 0.5);
+    for (let x = -240; x <= 240; x += 80) sh.add(v3(x, 15.8, -200), v3(x, 0, -199), 0.42, "#ffb35a", 0.55);
+    this.shaftIntensity = 0.9;
+    sh.setIntensity(this.shaftIntensity);
+    this.addWisps(v3(0, 0, -330), v3(640, 5, 260), 60, "#6f8096", 0.2, 46, v3(1.2, 0, 0.4));
   }
 
   objectives(): ObjectiveView[] {
@@ -478,6 +580,9 @@ class AtlasPass extends BaseScenario {
     trees.count = n;
     trees.castShadow = true;
     this.add(trees);
+
+    // valley mist banks drifting with the crosswind
+    this.addWisps(v3(0, 0, -420), v3(1300, 40, 520), 55, "#d5dde2", 0.2, 90, v3(3.5, 0, 0.3));
 
     // wind flags (near the sniper and on the road)
     const wind = new THREE.Vector3(Math.cos(0), 0, 0).multiplyScalar(9);
@@ -640,6 +745,17 @@ class MerzougaKasbah extends BaseScenario {
 
     this.barrels = new Barrels([v3(52, height(52, -414), -414), v3(53.2, height(53, -415), -415), v3(-30, height(-30, -404), -404)]);
     this.add(this.barrels.mesh);
+
+    // golden sunset beams raking over the kasbah + swirling dust wisps
+    const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 9), THREE.MathUtils.degToRad(222));
+    const sh = this.addShafts(4);
+    for (const [ox, oz, w] of [[-30, -440, 0.16], [40, -470, 0.12], [110, -420, 0.14]] as const) {
+      const to = v3(ox, height(ox, oz), oz);
+      sh.add(to.clone().addScaledVector(sun, 420).add(v3(0, 60, 0)), to, w, "#ffb066", 0.3);
+    }
+    this.shaftIntensity = 0.75;
+    sh.setIntensity(this.shaftIntensity);
+    this.addWisps(v3(40, 0, -410), v3(520, 14, 320), 70, "#d9a36a", 0.32, 52, v3(-3, 0, 2));
   }
 
   objectives(): ObjectiveView[] {
@@ -787,6 +903,13 @@ class CasablancaStorm extends BaseScenario {
     }
     this.staticMeshes(mb, mats);
     this.rooftopClutter(roofs, rng);
+    const sh = this.addShafts(24);
+    for (let x = -420; x <= 420; x += 40) sh.add(v3(x, 8.8, -291), v3(x, 0, -290.5), 0.55, "#ffcf8a", 0.5);
+    this.shaftIntensity = 0.85;
+    sh.setIntensity(this.shaftIntensity);
+    const barriers: { p: THREE.Vector3; yaw: number }[] = [];
+    for (let x = -360; x <= 240; x += 26) barriers.push({ p: v3(x, 0, -313), yaw: 0 }, { p: v3(x + 13, 0, -293.5), yaw: 0 });
+    this.props("concrete_road_barrier", v3(2.2, 0.85, 0.6), barriers, { heat: 0.14, collide: false });
     wetVariation(mats.ground as THREE.MeshStandardMaterial, 0.035);
     wetVariation(mats.roof as THREE.MeshStandardMaterial, 0.08);
     void applyPBR(mats.ground as THREE.MeshStandardMaterial, "asphalt_02", { repeat: 4, tint: "#5d6068", roughness: 0.45, normalScale: 1.2 });
@@ -1006,7 +1129,13 @@ class ToubkalBlackout extends BaseScenario {
       mb.box("steel", 0.2, 3, 0.2, padC.x + Math.cos(ang) * 95, y + 1.5, padC.z + Math.sin(ang) * 70, 0, false, 2);
     }
     // crates
-    for (let k = 0; k < 8; k++) mb.box("green", 2.2, 1.6, 2.2, padC.x - 10 + (k % 4) * 3, y + 0.8 + Math.floor(k / 4) * 1.6, padC.z - 5, 0, true, 2);
+    const crates: { p: THREE.Vector3; yaw: number }[] = [];
+    for (let k = 0; k < 10; k++) crates.push({ p: v3(padC.x - 10 + (k % 5) * 1.4, y + Math.floor(k / 5) * 0.75, padC.z - 5), yaw: 0 });
+    this.props("wooden_military_crate", v3(1.2, 0.75, 0.75), crates, { heat: 0.18 });
+    const barriers: { p: THREE.Vector3; yaw: number }[] = [];
+    for (let k = 0; k < 9; k++) barriers.push({ p: v3(padC.x - 40 + k * 2.4, y, padC.z + 42), yaw: 0 });
+    this.props("concrete_road_barrier", v3(2.2, 0.85, 0.6), barriers, { heat: 0.12 });
+    this.props("portable_searchlight", v3(0.9, 1.4, 0.9), [{ p: v3(padC.x - 55, y, padC.z + 14), yaw: 2.2 }, { p: v3(padC.x + 34, y, padC.z - 30), yaw: -0.6 }], { heat: 0.7 });
     this.lights = new Floodlights(
       [
         { pos: v3(padC.x - 80, y, padC.z + 40), aim: v3(padC.x - 10, y, padC.z) },
@@ -1019,6 +1148,11 @@ class ToubkalBlackout extends BaseScenario {
     this.staticMeshes(mb, mats);
     void applyPBR(mats.wall as THREE.MeshStandardMaterial, "brushed_concrete", { repeat: 1.2, tint: "#8f939a" });
     this.add(this.lights.group);
+    const sh = this.addShafts(this.lights.beams.length);
+    for (const b of this.lights.beams) sh.add(b.from, b.to, 0.24, "#fff1cc", 0.5);
+    this.shaftIntensity = 0.8;
+    sh.setIntensity(this.shaftIntensity);
+    this.addWisps(padC.clone(), v3(420, 6, 320), 45, "#7f93b8", 0.16, 44, v3(0.8, 0, 0.2));
     this.disposables.push(this.lights);
 
     this.transformer = new Transformer(v3(padC.x - 62, y, padC.z + 8), 0.3);
@@ -1058,6 +1192,8 @@ class ToubkalBlackout extends BaseScenario {
     if (e === "blackout" && !this.blackout) {
       this.blackout = true;
       this.lights.setOn(false);
+      this.shaftIntensity = 0;
+      this.shafts?.setIntensity(0);
       this.ctx.toast("🌑 الضو طفا! شعل الرؤية الليلية");
       for (const g of this.ctx.guards.alive("guard")) {
         g.state = "suspicious";

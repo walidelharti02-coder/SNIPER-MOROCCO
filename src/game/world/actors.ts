@@ -13,6 +13,7 @@ import { MergeBuilder, segmentOBB, type OBox } from "./structures";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { LoadedModel } from "../assets/glbLoader";
+import { upgradeInstanced } from "../graphics/assetLibrary";
 
 // ------------------------------------------------------------- helpers
 
@@ -689,6 +690,8 @@ export class Barrels {
     this.mesh.count = positions.length;
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
+    // photoscanned CC0 steel drum, painted fuel-red
+    upgradeInstanced(this.mesh, "barrel_03", { tint: "#e0473a", heat: (m) => withHeat(m, 0.55) });
   }
 
   hitTest(a: THREE.Vector3, b: THREE.Vector3): { index: number; t: number } | null {
@@ -769,21 +772,20 @@ export class Floodlights {
   private headMat = withHeat(new THREE.MeshStandardMaterial({ color: "#fffbe8", emissive: "#fff3cf", emissiveIntensity: 6 }), 0.9);
   private beamMat = new THREE.MeshBasicMaterial({ color: "#fff1cc", transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   private lights: THREE.SpotLight[] = [];
+  readonly beams: { from: THREE.Vector3; to: THREE.Vector3 }[] = [];
   private meshes: THREE.Mesh[];
 
   constructor(towers: { pos: THREE.Vector3; aim: THREE.Vector3 }[], mb: MergeBuilder) {
     const heads = new MergeBuilder();
-    const beams = new MergeBuilder();
+
     towers.forEach((t, i) => {
       mb.box("steel", 0.5, 14, 0.5, t.pos.x, t.pos.y + 7, t.pos.z, 0, true, 2);
       const dir = t.aim.clone().sub(t.pos).normalize();
       const yaw = Math.atan2(dir.x, dir.z);
       heads.box("h", 2.2, 1.0, 0.4, t.pos.x, t.pos.y + 14.2, t.pos.z, yaw, false, 1);
       const len = t.aim.distanceTo(t.pos.clone().setY(t.pos.y + 14));
-      const cone = new THREE.ConeGeometry(Math.max(6, len * 0.28), len, 18, 1, true).translate(0, -len / 2, 0);
-      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), t.aim.clone().sub(t.pos.clone().setY(t.pos.y + 14)).normalize());
-      cone.applyQuaternion(q).translate(t.pos.x, t.pos.y + 14, t.pos.z);
-      beams.add("b", cone);
+      // volumetric beams are drawn by the batched LightShafts (atmosphere.ts)
+      this.beams.push({ from: t.pos.clone().setY(t.pos.y + 14.2), to: t.aim.clone() });
       if (i < 2) {
         const s = new THREE.SpotLight("#fff3d6", 2600, len * 2.2, 0.5, 0.5, 1.6);
         s.position.set(t.pos.x, t.pos.y + 14, t.pos.z);
@@ -792,7 +794,7 @@ export class Floodlights {
         this.lights.push(s);
       }
     });
-    this.meshes = [...heads.build({ h: this.headMat }, { cast: false }), ...beams.build({ b: this.beamMat }, { cast: false, receive: false })];
+    this.meshes = heads.build({ h: this.headMat }, { cast: false });
     this.meshes.forEach((m) => this.group.add(m));
   }
 

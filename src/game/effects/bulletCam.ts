@@ -6,6 +6,7 @@ import * as THREE from "three";
 import type { Projectile } from "../ballistics";
 
 export const BULLET_CAM_SCALE = 0.12;
+const TRAIL = 48;
 
 export class BulletCam {
   readonly group = new THREE.Group();
@@ -50,8 +51,63 @@ export class BulletCam {
       this.group.add(mesh);
       this.rings.push({ mesh, age: 99 });
     }
-    this.group.add(this.bullet, this.tracer);
+    // trailing heat-smoke ribbon (one draw call, rebuilt from the flight path)
+    this.trailPos = new Float32Array(TRAIL * 2 * 3);
+    this.trailA = new Float32Array(TRAIL * 2);
+    const tg = new THREE.BufferGeometry();
+    tg.setAttribute("position", new THREE.BufferAttribute(this.trailPos, 3).setUsage(THREE.DynamicDrawUsage));
+    tg.setAttribute("aA", new THREE.BufferAttribute(this.trailA, 1).setUsage(THREE.DynamicDrawUsage));
+    const idx: number[] = [];
+    for (let i = 0; i < TRAIL - 1; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    tg.setIndex(idx);
+    const tm = new THREE.ShaderMaterial({
+      vertexShader: `attribute float aA; varying float vA; void main(){ vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `varying float vA; void main(){ gl_FragColor = vec4(mix(vec3(0.75,0.72,0.68), vec3(1.0,0.62,0.3), vA*vA), vA * 0.45); }`,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.geos.push(tg);
+    this.mats.push(tm);
+    this.trail = new THREE.Mesh(tg, tm);
+    this.trail.frustumCulled = false;
+    this.group.add(this.bullet, this.tracer, this.trail);
     this.group.visible = false;
+  }
+
+  get impactAt() {
+    return this.impactPoint;
+  }
+
+  private trail: THREE.Mesh;
+  private trailPos: Float32Array;
+  private trailA: Float32Array;
+  private history: THREE.Vector3[] = [];
+  /** camera trauma (0..1) — shake on impact */
+  trauma = 0;
+  /** set once when the round lands (engine spawns sparks/dust) */
+  impacted = false;
+
+  private writeTrail() {
+    const n = this.history.length;
+    for (let i = 0; i < TRAIL; i++) {
+      const h = this.history[Math.max(0, n - 1 - i)] ?? this.bullet.position;
+      const age = i / TRAIL;
+      const w = 0.03 + age * 0.35;
+      const k = i * 6;
+      this.trailPos[k] = h.x + this.side.x * w;
+      this.trailPos[k + 1] = h.y + w * 0.35;
+      this.trailPos[k + 2] = h.z + this.side.z * w;
+      this.trailPos[k + 3] = h.x - this.side.x * w;
+      this.trailPos[k + 4] = h.y - w * 0.35;
+      this.trailPos[k + 5] = h.z - this.side.z * w;
+      const a = i < n ? (1 - age) : 0;
+      this.trailA[i * 2] = a;
+      this.trailA[i * 2 + 1] = a;
+    }
+    const g = this.trail.geometry;
+    (g.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (g.attributes.aA as THREE.BufferAttribute).needsUpdate = true;
   }
 
   start(p: Projectile, predictedDistance: number) {
@@ -63,6 +119,10 @@ export class BulletCam {
     this.dir.copy(p.vel).normalize();
     this.side.crossVectors(this.dir, new THREE.Vector3(0, 1, 0)).normalize();
     this.camPos.copy(p.pos).addScaledVector(this.dir, -2.5).addScaledVector(this.side, 0.9).add(new THREE.Vector3(0, 0.35, 0));
+    this.history = [];
+    this.trauma = 0;
+    this.impacted = false;
+    this.trail.visible = true;
   }
 
   /** realDt = wall-clock seconds; returns false when the sequence is over */
@@ -76,6 +136,12 @@ export class BulletCam {
       this.bullet.rotateZ(performance.now() * 0.03);
       this.tracer.position.copy(p.pos);
       this.tracer.quaternion.copy(this.bullet.quaternion);
+      const last = this.history[this.history.length - 1];
+      if (!last || last.distanceToSquared(p.pos) > 0.09) {
+        this.history.push(p.pos.clone());
+        if (this.history.length > TRAIL) this.history.shift();
+      }
+      this.writeTrail();
       // sonic shock rings shed behind the round
       this.ringTimer -= simDt;
       if (this.ringTimer <= 0) {
@@ -100,11 +166,19 @@ export class BulletCam {
       camera.updateProjectionMatrix();
       this.impactPoint.copy(p.pos);
     } else {
-      // brief hold on the impact
+      // brief hold on the impact, with camera trauma shake
+      if (!this.impacted) {
+        this.impacted = true;
+        this.trauma = 1;
+      }
       this.hold += realDt;
       this.bullet.visible = false;
       this.tracer.visible = false;
+      this.trauma = Math.max(0, this.trauma - realDt * 1.6);
+      const sh = this.trauma * this.trauma * 0.35;
+      camera.position.copy(this.camPos).add(new THREE.Vector3((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh));
       camera.lookAt(this.impactPoint);
+      camera.rotateZ((Math.random() - 0.5) * sh * 0.3);
       camera.fov = Math.max(14, camera.fov - realDt * 20);
       camera.updateProjectionMatrix();
       if (this.hold > 1.1) {

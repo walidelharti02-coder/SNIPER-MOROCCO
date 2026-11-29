@@ -185,13 +185,24 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
       )}
 
       {/* bullet cam letterbox */}
-      {hud.bulletCam && (
-        <div className="pointer-events-none absolute inset-0">
-          <div className="absolute inset-x-0 top-0 h-[11%] bg-black" />
-          <div className="absolute inset-x-0 bottom-0 h-[11%] bg-black" />
-          <div className="absolute bottom-[13%] left-1/2 -translate-x-1/2 text-sm font-black tracking-[0.3em] text-amber-300 drop-shadow">BULLET CAM · 0.12x</div>
-        </div>
-      )}
+      {/* 2.39:1 anamorphic letterbox slides in during Bullet Cam */}
+      <div className="pointer-events-none absolute inset-0">
+        {(() => {
+          const bar = Math.max(0, (size.h - size.w / 2.39) / 2);
+          const shown = hud.bulletCam;
+          return (
+            <>
+              <div className="absolute inset-x-0 top-0 bg-black transition-transform duration-500 ease-out" style={{ height: bar, transform: `translateY(${shown ? 0 : -bar - 2}px)` }} />
+              <div className="absolute inset-x-0 bottom-0 bg-black transition-transform duration-500 ease-out" style={{ height: bar, transform: `translateY(${shown ? 0 : bar + 2}px)` }} />
+              {shown && (
+                <div className="absolute left-1/2 -translate-x-1/2 text-xs font-black tracking-[0.4em] text-amber-300/90" style={{ bottom: Math.max(8, bar - 26) }}>
+                  BULLET CAM · 0.12x
+                </div>
+              )}
+            </>
+          );
+        })()}
+      </div>
 
       {/* thunder masking indicator */}
       {hud.thunderMask && playing && (

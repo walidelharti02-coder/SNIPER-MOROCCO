@@ -49,3 +49,16 @@ Without them the leaderboard uses `localStorage` + seeded rival snipers. `NEXT_P
 - **GLB pipeline** (`src/game/assets/glbLoader.ts`): drop `public/models/weapons/{atlas-m24,ghost-v9,sahara-50}.glb` and `public/models/characters/guard.glb` (optional `idle` / `patrol` / `alert` animations) — Draco supported, auto-scaled, y = 0 aligned, upgraded to clearcoat PBR. Missing files keep the procedural models.
 - **Audio** (`src/game/audio/tacticalAudio.ts`): fully procedural Web Audio.
 - **Armory** (`src/game/armory.ts`): Atlas-M24, Ghost-V9 (suppressed), Sahara-50 (anti-materiel, all vision modes) + Scope / Breath / Suppressor / AP upgrades, saved in `localStorage`. Daily contract with DH bonus.
+
+## CC0 assets & cinema pipeline
+
+All real-world assets are CC0 from [Poly Haven](https://polyhaven.com) (HDRIs, PBR textures, models) plus the three.js water normal map:
+
+- `scripts/fetch-assets.mjs` downloads them (`--models` for models only; set `NODE_USE_ENV_PROXY=1` behind a proxy).
+- `scripts/shrink-textures.py` re-encodes prop textures to 512 px; `scripts/decimate-models.py` builds lightweight `lod.gltf` props (900–3,300 vertices).
+- First-person rifle: Poly Haven `bolt_action_rifle_7_62` (1K maps, transmissive scope glass, animated bolt, real cartridge as ejected brass) + procedural gloved hands.
+- Each mission downloads only its own HDRI / textures / models while the briefing is open (progress bar), never at menu load.
+- Post: per-mission film grades, scope lens refraction + edge chromatic aberration + outer blur, rain beads on the scope glass, desert heat shimmer, Bullet Cam speed lines + 2.39:1 letterbox, half-res bloom on Ultra.
+- Atmosphere: batched volumetric light shafts (1 draw call), drifting fog/dust wisps (1 draw call), Tangier ocean swell + quay foam.
+
+Measured draw calls (headless Chromium, hip / scope): ≤ 63 on every mission at Ultra, High and Medium.

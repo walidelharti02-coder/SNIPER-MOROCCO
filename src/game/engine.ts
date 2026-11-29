@@ -9,7 +9,7 @@ import type { TacticalAudio } from "./audio/tacticalAudio";
 import { boreDirection, Projectile, solveHoldover, type Holdover } from "./ballistics";
 import { BULLET_CAM_SCALE, BulletCam } from "./effects/bulletCam";
 import { FX } from "./effects/fx";
-import { PostFX } from "./graphics/postfx";
+import { applyGrade, GRADES, PostFX } from "./graphics/postfx";
 import { loadHDRI, setMaxAnisotropy } from "./graphics/assetLibrary";
 import { createSky, type SkyRig } from "./graphics/sky";
 import { flashSprite, radialSprite } from "./graphics/textures";
@@ -174,6 +174,7 @@ export class AtlasHawkEngine {
 
     this.scene.fog = new THREE.FogExp2(new THREE.Color(this.def.fogColor).getHex(), this.def.fogDensity);
     this.sky = createSky(this.renderer, this.scene, this.def.sky);
+    this.baseEnvIntensity = this.scene.environmentIntensity;
     this.sky.setShadowQuality(q.shadowMap, q.shadows);
 
     const w = this.def.wind;
@@ -208,6 +209,7 @@ export class AtlasHawkEngine {
     this.rifle = new RifleView(this.loadout.rifle.id, this.sky.envTexture, flashSprite());
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.rifle.scene, this.rifle.camera, { samples: q.msaa, bloom: q.bloom });
     this.post.bloomStrength = BLOOM[this.def.id];
+    applyGrade(this.post.material, GRADES[this.def.id]);
     (this.post.material.uniforms.uSunColor.value as THREE.Color).set(this.def.sky.sun);
     setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.loadRealWorldAssets(q.hdri);
@@ -238,6 +240,7 @@ export class AtlasHawkEngine {
       if (!h || this.disposed) return;
       this.sky.useHDRI(h, { matchSun: day, background: look.background, environment: look.environment });
       this.rifle.scene.environment = this.sky.envTexture;
+      this.baseEnvIntensity = this.scene.environmentIntensity;
       // blend the fog toward the real horizon so haze meets the sky seamlessly
       const fog = this.scene.fog as THREE.FogExp2;
       const hz = h.horizon.clone().multiplyScalar(look.background);
@@ -644,7 +647,14 @@ export class AtlasHawkEngine {
     // camera: bullet cam or overwatch
     const sight = this.sightDir();
     if (this.bulletCam.active) {
+      const wasImpacted = this.bulletCam.impacted;
       const still = this.bulletCam.update(realDt, dt, this.camera);
+      if (!wasImpacted && this.bulletCam.impacted) {
+        // cinematic metallic spark + dust burst at the impact point
+        const ip = this.bulletCam.impactAt;
+        this.fx.sparks(ip);
+        this.fx.impact(ip, this.def.env === "desert" ? "sand" : "dust");
+      }
       if (!still) this.camera.fov = this.fov;
     } else {
       this.camera.position.copy(this.sniper);
@@ -656,6 +666,7 @@ export class AtlasHawkEngine {
     this.rifle.update(realDt, this.swayX, this.swayY, scoped ? 1 : 0);
     this.weather.update(this.time, this.camera.position, sight);
     this.weather.setVisible(this.vision !== "thermal");
+    this.scenario.setThermal(this.vision === "thermal");
 
     // rangefinder + hold-over (10 Hz)
     this.sense -= realDt;
@@ -676,6 +687,12 @@ export class AtlasHawkEngine {
     u.uTime.value = this.realTime;
     u.uExposure.value = this.def.sky.exposure;
     u.uScoped.value = scoped ? 1 : 0;
+    u.uScopeR.value = (Math.min(this.width, this.height) * 0.47) / this.height;
+    u.uRain.value = this.def.weather === "rain" || this.def.weather === "storm" ? 1 : 0;
+    u.uShimmer.value = this.def.env === "desert" && this.vision === "optical" ? 1 : 0;
+    u.uSpeed.value = this.bulletCam.active ? 1 : 0;
+    // lightning briefly floods wet roofs & puddles with specular sky light
+    this.scene.environmentIntensity = this.baseEnvIntensity * (1 + this.scenario.flash * 5);
     u.uFlash.value = this.scenario.flash;
     this.sky.flash(this.scenario.flash);
     u.uGodray.value = 0;
@@ -747,6 +764,7 @@ export class AtlasHawkEngine {
   }
 
   private failReasonText = "";
+  private baseEnvIntensity = 1;
 
   private updateFps(dt: number) {
     this.fpsN++;

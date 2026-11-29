@@ -51,6 +51,7 @@ export default function Home() {
   const [quality, setQuality] = useState<Quality>("High");
   const [board, setBoard] = useState<{ entries: ScoreEntry[]; source: string } | null>(null);
   const audio = useRef<TacticalAudio | null>(null);
+  const [prefetch, setPrefetch] = useState(0);
   const daily = dailyContract();
 
   useEffect(() => {
@@ -66,6 +67,18 @@ export default function Home() {
   useEffect(() => {
     if (tab === "board") void fetchLeaderboard().then(setBoard);
   }, [tab]);
+
+  // lazy per-mission assets: only this chapter's HDRI / textures / models,
+  // streamed while the player reads the briefing (never at menu load)
+  useEffect(() => {
+    if (!briefing) return;
+    const ctrl = new AbortController();
+    setPrefetch(0);
+    void import("@/game/graphics/assetLibrary").then(({ prefetchMission }) =>
+      prefetchMission(briefing.id, quality === "Medium" ? "1k" : "2k", setPrefetch, ctrl.signal),
+    );
+    return () => ctrl.abort();
+  }, [briefing, quality]);
 
   const update = (next: ArmoryState | null) => {
     if (!next) return;
@@ -385,6 +398,15 @@ export default function Home() {
                 <div className="text-xs text-white/60">
                   السلاح: {RIFLES[armory.equipped].name} · {RIFLES[armory.equipped].nameAr}
                 </div>
+              </div>
+            </div>
+            <div className="px-5 pb-3">
+              <div className="flex items-center justify-between text-[11px] font-bold text-white/60">
+                <span>{prefetch < 1 ? "📡 تحميل المهمة… · Chargement des assets" : "✔ المهمة جاهزة · Assets prêts"}</span>
+                <span className="tabular-nums">{Math.round(prefetch * 100)}%</span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div className="h-full bg-gradient-to-l from-red-500 to-amber-400 transition-[width] duration-200" style={{ width: `${prefetch * 100}%` }} />
               </div>
             </div>
             <div className="flex gap-2 p-5 pt-0">

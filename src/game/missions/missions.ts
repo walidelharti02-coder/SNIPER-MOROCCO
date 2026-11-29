@@ -173,7 +173,7 @@ export const MISSIONS: MissionDef[] = [
     place: "توبقال · قاعدة سرية فالجبل",
     env: "facility",
     weather: "night",
-    sky: { top: "#040814", horizon: "#070c1c", ground: "#020306", sun: "#7f93c9", sunElevation: 32, sunAzimuth: 300, sunIntensity: 0.12, ambient: 0.12, stars: 1, exposure: 1.0 },
+    sky: { top: "#040814", horizon: "#070c1c", ground: "#020306", sun: "#7f93c9", sunElevation: 32, sunAzimuth: 300, sunIntensity: 0.22, ambient: 0.2, stars: 1, exposure: 1.35 },
     fogColor: "#040814",
     fogDensity: 0.0013,
     wind: { speed: 4, dir: 200, gust: 1.5 },
