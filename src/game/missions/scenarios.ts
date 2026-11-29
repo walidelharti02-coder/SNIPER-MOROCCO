@@ -13,7 +13,39 @@ import { clamp, fbm2, makeRng, ridged, smoothstep } from "../math";
 import type { HitInfo, MissionId, ObjectiveView, QualityProfile } from "../types";
 import { Barrels, createVehicleMaterials, Floodlights, Transformer, Vehicle, type Guard, type GuardSystem } from "../world/actors";
 import { MergeBuilder, type StaticWorld } from "../world/structures";
-import { buildTerrain } from "../world/terrain";
+import { buildTerrain, upgradeTerrain } from "../world/terrain";
+import { applyPBR } from "../graphics/assetLibrary";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+/** world-space puddle / wet-sheen variation on top of any PBR roughness */
+function wetVariation(mat: THREE.MeshStandardMaterial, scale: number) {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWetW;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvWetW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vWetW;
+        float wh(vec2 p) { return fract(sin(dot(p, vec2(27.1, 61.7))) * 43758.5453); }
+        float wn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(wh(i), wh(i + vec2(1, 0)), f.x), mix(wh(i + vec2(0, 1)), wh(i + vec2(1, 1)), f.x), f.y); }`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        float wetN = wn(vWetW.xz * ${scale.toFixed(4)}) * 0.6 + wn(vWetW.xz * ${(scale * 4.3).toFixed(4)}) * 0.4;
+        float puddle = smoothstep(0.55, 0.72, wetN);
+        roughnessFactor = mix(roughnessFactor, 0.04, puddle);
+        diffuseColor.rgb *= mix(1.0, 0.55, puddle) * (0.85 + 0.3 * wn(vWetW.xz * ${(scale * 0.25).toFixed(4)}));`,
+      );
+    prev.call(mat, shader, renderer);
+  };
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${prevKey()}|wet${scale}`;
+}
 
 export interface ScenarioCtx {
   scene: THREE.Scene;
@@ -115,6 +147,11 @@ abstract class BaseScenario implements Scenario {
 
   protected staticMeshes(mb: MergeBuilder, mats: Record<string, THREE.Material>, cast = true) {
     const meshes = mb.build(mats, { cast, receive: true });
+    // light sources (neon, lamps, windows strips) never need a shadow draw
+    for (const m of meshes) {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat.emissiveIntensity > 1 && !mat.emissiveMap) m.castShadow = false;
+    }
     meshes.forEach((m) => this.disposables.push(m.geometry));
     this.add(...meshes);
     return meshes;
@@ -208,9 +245,9 @@ class TangierPort extends BaseScenario {
       wall: this.mat(withHeat(new THREE.MeshStandardMaterial({ map: concrete, color: "#8c8f96", roughness: 0.8 }), 0.12)),
       crane: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#d9a21b", roughness: 0.5, metalness: 0.6 }), 0.12)),
       steel: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#3b3f45", roughness: 0.5, metalness: 0.8 }), 0.12)),
-      neonPink: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#ff3fa4", emissive: "#ff2b96", emissiveIntensity: 6 }), 0.5)),
-      neonCyan: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#3ff2ff", emissive: "#22e0ff", emissiveIntensity: 6 }), 0.5)),
-      sodium: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#ffcf8a", emissive: "#ffa23a", emissiveIntensity: 8 }), 0.7)),
+      neonPink: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#ff3fa4", emissive: "#ff2b96", emissiveIntensity: 2.2 }), 0.5)),
+      neonCyan: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#3ff2ff", emissive: "#22e0ff", emissiveIntensity: 2.2 }), 0.5)),
+      sodium: this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#ffcf8a", emissive: "#ffa23a", emissiveIntensity: 2.6 }), 0.7)),
     };
     const mb = new MergeBuilder(world);
     // land + quay
@@ -237,6 +274,8 @@ class TangierPort extends BaseScenario {
     // bollards & quay edge
     for (let x = -300; x <= 300; x += 20) mb.cylinder("steel", 0.3, 0.35, 0.8, x, 0.4, -259, 8, true);
     this.staticMeshes(mb, mats);
+    void applyPBR(mats.ground as THREE.MeshStandardMaterial, "brushed_concrete", { repeat: 3, tint: "#8f8d88", roughness: 0.75 });
+    void applyPBR(mats.wall as THREE.MeshStandardMaterial, "brushed_concrete", { repeat: 1.5, tint: "#9aa0a8" });
 
     // shipping containers: one instanced draw call
     const cTex = this.track(containerTexture());
@@ -267,14 +306,23 @@ class TangierPort extends BaseScenario {
     });
     cont.castShadow = cont.receiveShadow = true;
     this.add(cont);
+    void applyPBR(cMat, "corrugated_iron_02", { tint: "#ffffff", normalScale: 1.4 });
 
-    // animated sea
+    // animated sea: glossy PBR water reflecting the HDRI (no extra reflection render pass)
     this.normal = this.track(waterNormal());
     this.normal.repeat.set(60, 60);
-    this.waterMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#0b2633", roughness: 0.08, metalness: 0.3, normalMap: this.normal, normalScale: new THREE.Vector2(0.8, 0.8) }), 0.2));
-    const water = new THREE.Mesh(this.track(new THREE.PlaneGeometry(3000, 2000).rotateX(-Math.PI / 2)), this.waterMat);
-    water.position.set(0, -1, -1262);
-    this.add(water);
+    this.waterMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#0b2633", roughness: 0.16, metalness: 0.2, envMapIntensity: 0.55, normalMap: this.normal, normalScale: new THREE.Vector2(0.6, 0.6) }), 0.2));
+    new THREE.TextureLoader().load("/assets/water/waternormals.jpg", (t) => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(80, 80);
+      this.track(t);
+      this.waterMat.normalMap = t;
+      this.waterMat.needsUpdate = true;
+      this.normal = t;
+    });
+    const waterMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(3000, 2000).rotateX(-Math.PI / 2)), this.waterMat);
+    waterMesh.position.set(0, -1, -1262);
+    this.add(waterMesh);
     this.animated.push((_dt, t) => this.normal.offset.set(t * 0.01, t * 0.006));
 
     // smuggling speedboat
@@ -365,13 +413,16 @@ class AtlasPass extends BaseScenario {
     });
     this.disposables.push(terrain.geometry, terrain.material as THREE.Material);
     this.add(terrain);
+    upgradeTerrain(terrain, "aerial_rocks_02", { tint: "#f2ece0", normalScale: 1.4, repeat: 0.3, keepVertexColors: true });
 
     // road ribbon
     const pts: THREE.Vector3[] = [];
     for (let x = -650; x <= 650; x += 10) pts.push(v3(x, roadH(x) + 0.15, roadZ(x)));
     const pos: number[] = [];
     const idx: number[] = [];
+    const ruv: number[] = [];
     pts.forEach((p, i) => {
+      ruv.push(0, i * 1.1, 1, i * 1.1);
       const nx = pts[Math.min(i + 1, pts.length - 1)].x - pts[Math.max(0, i - 1)].x;
       const nz = pts[Math.min(i + 1, pts.length - 1)].z - pts[Math.max(0, i - 1)].z;
       const l = Math.hypot(nx, nz);
@@ -385,16 +436,25 @@ class AtlasPass extends BaseScenario {
     });
     const rg = this.track(new THREE.BufferGeometry());
     rg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    rg.setAttribute("uv", new THREE.Float32BufferAttribute(ruv, 2));
     rg.setIndex(idx);
     rg.computeVertexNormals();
     const road = new THREE.Mesh(rg, this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#3b3b3d", roughness: 0.85, side: THREE.DoubleSide }), 0.2)));
     road.receiveShadow = true;
     this.add(road);
+    void applyPBR(road.material as THREE.MeshStandardMaterial, "asphalt_02", { tint: "#c9c9c9" });
 
     // rocks & junipers
-    this.instancedRocks(260, (_i, r) => {
-      const x = (r() - 0.5) * 1600;
-      const z = -100 - r() * 1100;
+    const clusters = Array.from({ length: 34 }, (_, i) => {
+      const cr = makeRng(500 + i);
+      return { x: (cr() - 0.5) * 1500, z: -150 - cr() * 1000, r: 25 + cr() * 60 };
+    });
+    this.instancedRocks(320, (i, r) => {
+      const c = clusters[i % clusters.length];
+      const a = r() * Math.PI * 2;
+      const d = Math.pow(r(), 0.6) * c.r;
+      const x = c.x + Math.cos(a) * d;
+      const z = c.z + Math.sin(a) * d;
       if (Math.abs(z - roadZ(x)) < 14) return null;
       return v3(x, height(x, z), z);
     }, "#7a7266", [1.2, 6]);
@@ -405,8 +465,11 @@ class AtlasPass extends BaseScenario {
     const m4 = new THREE.Matrix4();
     let n = 0;
     for (let i = 0; i < 220; i++) {
-      const x = (rng() - 0.5) * 1500;
-      const z = -250 - rng() * 900;
+      const c = clusters[(i * 7) % clusters.length];
+      const a = rng() * Math.PI * 2;
+      const dd = Math.pow(rng(), 0.7) * c.r * 1.3;
+      const x = c.x + Math.cos(a) * dd;
+      const z = c.z + Math.sin(a) * dd;
       if (Math.abs(z - roadZ(x)) < 16 || height(x, z) > 330) continue;
       const s = 0.7 + rng() * 0.8;
       m4.makeScale(s, s, s).setPosition(x, height(x, z), z);
@@ -496,6 +559,7 @@ class MerzougaKasbah extends BaseScenario {
     });
     this.disposables.push(terrain.geometry, terrain.material as THREE.Material);
     this.add(terrain);
+    upgradeTerrain(terrain, "aerial_sand", { tint: "#ffd2a6", normalScale: 1.1, repeat: 0.5 });
 
     // kasbah: walls, crenellated towers, gate
     const adobe = this.track(adobeTexture());
@@ -547,6 +611,7 @@ class MerzougaKasbah extends BaseScenario {
     mb.box("heli", 0.8, 0.8, 7, this.lz.x - 2.6 * Math.sin(0.4) - 0, ly + 2.4, this.lz.z - 7 * Math.cos(0.4) * 0.8, 0.4, false, 2);
     for (const o of [-6, 6]) mb.cylinder("flare", 0.15, 0.15, 0.4, this.lz.x + o, ly + 0.2, this.lz.z + 5, 6, false);
     this.staticMeshes(mb, mats);
+    void applyPBR(mats.adobe as THREE.MeshStandardMaterial, "patterned_clay_plaster", { tint: "#e7a77a", normalScale: 1.5 });
     const rotorGeo = this.track(new THREE.BoxGeometry(14, 0.12, 0.6));
     this.rotor = new THREE.Mesh(rotorGeo, mats.heli);
     this.rotor.position.set(this.lz.x, ly + 3.4, this.lz.z);
@@ -693,6 +758,7 @@ class CasablancaStorm extends BaseScenario {
     mb.box("ground", 1600, 1, 1600, 0, -0.5, -400, 0, false, 20);
     mb.box("b0", 24, 60, 24, 0, 30, 4, 0, true, 14);
     const rng = makeRng(99);
+    const roofs: { x: number; y: number; z: number; w: number; d: number }[] = [];
     // city blocks; streets every 60 m (z = -300 is the convoy avenue)
     for (let bx = -480; bx <= 480; bx += 60) {
       for (let bz = -720; bz <= -60; bz += 60) {
@@ -705,6 +771,12 @@ class CasablancaStorm extends BaseScenario {
         const key = `b${Math.floor(rng() * 3)}`;
         mb.box(key, w, h, d, bx, h / 2, bz, 0, true, 14);
         mb.box("roof", w + 0.6, 0.6, d + 0.6, bx, h + 0.3, bz, 0, false, 8);
+        // parapet walls around every terrace
+        mb.box("roof", w + 0.6, 1.1, 0.35, bx, h + 1.15, bz + d / 2 + 0.12, 0, false, 4);
+        mb.box("roof", w + 0.6, 1.1, 0.35, bx, h + 1.15, bz - d / 2 - 0.12, 0, false, 4);
+        mb.box("roof", 0.35, 1.1, d + 0.6, bx + w / 2 + 0.12, h + 1.15, bz, 0, false, 4);
+        mb.box("roof", 0.35, 1.1, d + 0.6, bx - w / 2 - 0.12, h + 1.15, bz, 0, false, 4);
+        roofs.push({ x: bx, z: bz, y: h + 0.6, w, d });
         if (rng() < 0.3) mb.box(rng() < 0.5 ? "neonA" : "neonB", w * 0.6, 1.6, 0.3, bx, h - 3, bz + d / 2 + 0.2, 0, false);
         if (Math.abs(bz + 300) < 75 || (Math.abs(bx - 270) < 75 && bz < -260)) this.rooftops.push(v3(bx + (rng() - 0.5) * w * 0.5, h + 0.6, bz + (bz < -300 ? d / 2 - 2 : -d / 2 + 2)));
       }
@@ -714,6 +786,11 @@ class CasablancaStorm extends BaseScenario {
       mb.box("street", 1.2, 0.3, 0.6, x, 9, -291, 0, false);
     }
     this.staticMeshes(mb, mats);
+    this.rooftopClutter(roofs, rng);
+    wetVariation(mats.ground as THREE.MeshStandardMaterial, 0.035);
+    wetVariation(mats.roof as THREE.MeshStandardMaterial, 0.08);
+    void applyPBR(mats.ground as THREE.MeshStandardMaterial, "asphalt_02", { repeat: 4, tint: "#5d6068", roughness: 0.45, normalScale: 1.2 });
+    void applyPBR(mats.roof as THREE.MeshStandardMaterial, "brushed_concrete", { repeat: 2, tint: "#6c6f75" });
 
     // VIP convoy along the avenue, then north to the safe house
     const path = [v3(-380, 0, -303), v3(270, 0, -303), v3(273, 0, -480)];
@@ -735,6 +812,54 @@ class CasablancaStorm extends BaseScenario {
       this.gunmen.push({ guard: g, spawn, aim: 0, shots: 0 });
       g.waypoints = [p];
     });
+  }
+
+  /** AC units, satellite dishes, water tanks & vents — 3 instanced draw calls */
+  private rooftopClutter(roofs: { x: number; y: number; z: number; w: number; d: number }[], rng: () => number) {
+    const acGeo = this.track(new THREE.BoxGeometry(1.4, 0.9, 0.8));
+    const acMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#c9ccd0", roughness: 0.5, metalness: 0.5 }), 0.75));
+    const dishGeo = this.track(
+      mergeGeometries([
+        new THREE.SphereGeometry(0.55, 14, 6, 0, Math.PI * 2, 0, Math.PI / 3.2).rotateX(-Math.PI / 2.4).translate(0, 1.25, 0),
+        new THREE.CylinderGeometry(0.04, 0.05, 1.2, 6).translate(0, 0.6, 0),
+      ].map((g) => g.toNonIndexed())) ?? new THREE.BoxGeometry(),
+    );
+    const dishMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#e7e7e2", roughness: 0.35, metalness: 0.3, side: THREE.DoubleSide }), 0.2));
+    const tankGeo = this.track(new THREE.CylinderGeometry(0.6, 0.6, 1.6, 12).translate(0, 0.8, 0));
+    const tankMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#2f3a4a", roughness: 0.4, metalness: 0.4 }), 0.3));
+    const n = roofs.length;
+    const ac = new THREE.InstancedMesh(acGeo, acMat, n * 3);
+    const dish = new THREE.InstancedMesh(dishGeo, dishMat, n * 2);
+    const tank = new THREE.InstancedMesh(tankGeo, tankMat, n * 2);
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const one = new THREE.Vector3(1, 1, 1);
+    let na = 0;
+    let nd = 0;
+    let nt = 0;
+    for (const r of roofs) {
+      const spot = () => new THREE.Vector3(r.x + (rng() - 0.5) * (r.w - 4), r.y, r.z + (rng() - 0.5) * (r.d - 4));
+      for (let k = 0; k < 1 + Math.floor(rng() * 3); k++) {
+        const p = spot().add(new THREE.Vector3(0, 0.45, 0));
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.floor(rng() * 4) * (Math.PI / 2));
+        ac.setMatrixAt(na++, m4.compose(p, q, one));
+      }
+      for (let k = 0; k < (rng() < 0.7 ? 1 + Math.floor(rng() * 2) : 0); k++) {
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI * 0.8 + rng() * 0.6);
+        dish.setMatrixAt(nd++, m4.compose(spot(), q, one));
+      }
+      if (rng() < 0.6) {
+        for (let k = 0; k < 1 + Math.floor(rng() * 2); k++) tank.setMatrixAt(nt++, m4.compose(spot(), q.identity(), one));
+      }
+    }
+    ac.count = na;
+    dish.count = nd;
+    tank.count = nt;
+    for (const im of [ac, dish, tank]) {
+      im.castShadow = true;
+      im.receiveShadow = true;
+      this.add(im);
+    }
   }
 
   objectives(): ObjectiveView[] {
@@ -854,6 +979,7 @@ class ToubkalBlackout extends BaseScenario {
     });
     this.disposables.push(terrain.geometry, terrain.material as THREE.Material);
     this.add(terrain);
+    upgradeTerrain(terrain, "snow_02", { steep: "aerial_rocks_02", tint: "#eef3fa", repeat: 0.45 });
 
     const conc = this.track(concreteTexture(9, "#6b6e72"));
     const mats: Record<string, THREE.Material> = {
@@ -891,6 +1017,7 @@ class ToubkalBlackout extends BaseScenario {
       mb,
     );
     this.staticMeshes(mb, mats);
+    void applyPBR(mats.wall as THREE.MeshStandardMaterial, "brushed_concrete", { repeat: 1.2, tint: "#8f939a" });
     this.add(this.lights.group);
     this.disposables.push(this.lights);
 

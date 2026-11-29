@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import type { SkyPreset } from "../missions/missions";
 import { VISION_UNIFORMS } from "./vision";
+import type { HdriResult } from "./assetLibrary";
 
 const skyVert = /* glsl */ `
   varying vec3 vDir;
@@ -42,6 +43,10 @@ export interface SkyRig {
   setFocus: (p: THREE.Vector3, radius: number) => void;
   setShadowQuality: (size: number, enabled: boolean) => void;
   flash: (k: number) => void;
+  /** swap the gradient dome for a real HDRI sky + image-based lighting */
+  useHDRI: (h: HdriResult, o: { matchSun: boolean; background: number; environment: number }) => void;
+  /** thermal optics see no sky radiance */
+  setBackgroundVisible: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -89,6 +94,9 @@ export function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, pre
   scene.add(hemi);
 
   const base = preset.sunIntensity;
+  let hdriRT: THREE.WebGLRenderTarget | null = null;
+  let hdriTex: THREE.Texture | null = null;
+  const lastFocus = { p: new THREE.Vector3(), r: 100 };
   const rig: SkyRig = {
     dome,
     sun,
@@ -96,6 +104,8 @@ export function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, pre
     sunDir,
     envTexture: envRT.texture,
     setFocus: (p, radius) => {
+      lastFocus.p.copy(p);
+      lastFocus.r = radius;
       // tight shadow frustum over the target zone, snapped to whole shadow
       // texels in light space so edges never shimmer
       const axis = sunDir.clone().setY(Math.max(0.25, sunDir.y)).normalize();
@@ -128,7 +138,30 @@ export function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, pre
       sun.intensity = base + k * 6;
       hemi.intensity = preset.ambient * 0.9 + k * 2.5;
     },
+    useHDRI: (h, o) => {
+      hdriTex = h.texture;
+      scene.background = h.texture;
+      scene.backgroundIntensity = o.background;
+      hdriRT = pmrem.fromEquirectangular(h.texture);
+      scene.environment = hdriRT.texture;
+      scene.environmentIntensity = o.environment;
+      rig.envTexture = hdriRT.texture;
+      dome.visible = false;
+      if (o.matchSun && h.sunDir.y > 0.02) {
+        sunDir.copy(h.sunDir);
+        rig.setFocus(lastFocus.p, lastFocus.r);
+      }
+    },
+    setBackgroundVisible: (on) => {
+      if (!hdriTex) {
+        dome.visible = true;
+        return;
+      }
+      scene.background = on ? hdriTex : null;
+    },
     dispose: () => {
+      hdriRT?.dispose();
+      hdriTex?.dispose();
       envRT.dispose();
       pmrem.dispose();
       geo.dispose();

@@ -767,7 +767,7 @@ export class Floodlights {
   readonly group = new THREE.Group();
   on = true;
   private headMat = withHeat(new THREE.MeshStandardMaterial({ color: "#fffbe8", emissive: "#fff3cf", emissiveIntensity: 6 }), 0.9);
-  private beamMat = new THREE.MeshBasicMaterial({ color: "#fff1cc", transparent: true, opacity: 0.08, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  private beamMat = new THREE.MeshBasicMaterial({ color: "#fff1cc", transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   private lights: THREE.SpotLight[] = [];
   private meshes: THREE.Mesh[];
 

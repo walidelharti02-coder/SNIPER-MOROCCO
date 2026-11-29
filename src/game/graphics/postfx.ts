@@ -1,16 +1,20 @@
-// Final image pipeline: HDR scene (+ first-person rifle layer) → one
-// fullscreen pass that does ACES tone mapping, scope lens chromatic edge &
+// Final image pipeline: HDR scene → first-person rifle layer → cheap
+// half-resolution bloom (3 draw calls) → one grading pass that does ACES tone mapping, scope lens chromatic edge &
 // contrast, sunset god-rays, lightning flash and the three vision modes
 // (optical / thermal iron-bow / emerald night vision with scanlines & grain).
 
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 
 const vert = /* glsl */ `
   varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
 const frag = /* glsl */ `
-  uniform sampler2D tScene;
+  uniform sampler2D tDiffuse;
   uniform float uVision;
   uniform float uTime;
   uniform float uExposure;
@@ -20,6 +24,8 @@ const frag = /* glsl */ `
   uniform vec2 uSun;
   uniform vec2 uRes;
   uniform vec3 uSunColor;
+  uniform sampler2D tBloom;
+  uniform float uBloom;
   varying vec2 vUv;
 
   vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -51,9 +57,9 @@ const frag = /* glsl */ `
     if (uVision < 0.5) {
       if (uScoped > 0.5) {
         vec2 off = c * 0.006 * r;
-        col = vec3(texture2D(tScene, uv + off).r, texture2D(tScene, uv).g, texture2D(tScene, uv - off).b);
+        col = vec3(texture2D(tDiffuse, uv + off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - off).b);
       } else {
-        col = texture2D(tScene, uv).rgb;
+        col = texture2D(tDiffuse, uv).rgb;
       }
       if (uGodray > 0.0) {
         vec2 dir = (uSun - uv) / 18.0;
@@ -62,12 +68,13 @@ const frag = /* glsl */ `
         vec3 acc = vec3(0.0);
         for (int i = 0; i < 18; i++) {
           p += dir;
-          vec3 s = texture2D(tScene, clamp(p, 0.0, 1.0)).rgb;
+          vec3 s = texture2D(tDiffuse, clamp(p, 0.0, 1.0)).rgb;
           acc += max(s - 1.2, vec3(0.0)) * decay;
           decay *= 0.93;
         }
         col += acc * uGodray * 0.09 * uSunColor;
       }
+      col += texture2D(tBloom, uv).rgb * uBloom;
       col *= uExposure * (1.0 + uFlash * 3.0);
       col = aces(col);
       if (uScoped > 0.5) col = mix(vec3(dot(col, LUM)), col, 1.12) * 1.03;
@@ -75,13 +82,13 @@ const frag = /* glsl */ `
     } else if (uVision < 1.5) {
       // thermal: soften with a 5-tap blur (sensor resolution) then iron-bow
       vec2 px = 1.5 / uRes;
-      float h = texture2D(tScene, uv).r * 0.4 + (texture2D(tScene, uv + vec2(px.x, 0.0)).r + texture2D(tScene, uv - vec2(px.x, 0.0)).r
-        + texture2D(tScene, uv + vec2(0.0, px.y)).r + texture2D(tScene, uv - vec2(0.0, px.y)).r) * 0.15;
+      float h = texture2D(tDiffuse, uv).r * 0.4 + (texture2D(tDiffuse, uv + vec2(px.x, 0.0)).r + texture2D(tDiffuse, uv - vec2(px.x, 0.0)).r
+        + texture2D(tDiffuse, uv + vec2(0.0, px.y)).r + texture2D(tDiffuse, uv - vec2(0.0, px.y)).r) * 0.15;
       h += (hash(floor(uv * uRes * 0.5) + uTime) - 0.5) * 0.035;
       col = ironbow(h);
       col *= 0.92 + 0.08 * sin(uTime * 2.0);
     } else {
-      vec3 s = texture2D(tScene, uv).rgb;
+      vec3 s = texture2D(tDiffuse, uv).rgb + texture2D(tBloom, uv).rgb * uBloom * 0.5;
       float l = dot(s, LUM) * uExposure * 7.0 + uFlash * 2.0;
       l = 1.0 - exp(-l * 1.6);
       l += (hash(uv * uRes + fract(uTime * 37.0) * 91.0) - 0.5) * 0.14;
@@ -93,20 +100,101 @@ const frag = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }`;
 
-export class PostFX {
-  readonly target: THREE.WebGLRenderTarget;
-  readonly material: THREE.ShaderMaterial;
-  private quad: THREE.Mesh;
-  private scene = new THREE.Scene();
-  private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+export interface PostOpts {
+  samples: number;
+  /** half-resolution HDR bloom (muzzle flash, neon, sun, explosions) */
+  bloom: boolean;
+}
 
-  constructor(samples: number) {
-    this.target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples, depthBuffer: true });
-    this.material = new THREE.ShaderMaterial({
+const brightFrag = /* glsl */ `
+  uniform sampler2D tDiffuse; uniform float uThreshold; varying vec2 vUv;
+  void main() {
+    vec3 c = texture2D(tDiffuse, vUv).rgb;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    gl_FragColor = vec4(c * smoothstep(uThreshold, uThreshold * 2.0, l), 1.0);
+  }`;
+
+const blurFrag = /* glsl */ `
+  uniform sampler2D tDiffuse; uniform vec2 uDir; varying vec2 vUv;
+  void main() {
+    vec3 c = texture2D(tDiffuse, vUv).rgb * 0.227;
+    c += (texture2D(tDiffuse, vUv + uDir * 1.385).rgb + texture2D(tDiffuse, vUv - uDir * 1.385).rgb) * 0.316;
+    c += (texture2D(tDiffuse, vUv + uDir * 3.231).rgb + texture2D(tDiffuse, vUv - uDir * 3.231).rgb) * 0.07;
+    gl_FragColor = vec4(c, 1.0);
+  }`;
+
+const quadVert = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+/** bright-pass + separable blur at half resolution: exactly 3 draw calls */
+class CheapBloomPass extends Pass {
+  readonly rtA: THREE.WebGLRenderTarget;
+  private rtB: THREE.WebGLRenderTarget;
+  private bright = new THREE.ShaderMaterial({ vertexShader: quadVert, fragmentShader: brightFrag, uniforms: { tDiffuse: { value: null }, uThreshold: { value: 1.6 } } });
+  private blur = new THREE.ShaderMaterial({ vertexShader: quadVert, fragmentShader: blurFrag, uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2() } } });
+  private quad = new FullScreenQuad();
+
+  constructor() {
+    super();
+    this.needsSwap = false;
+    const o = { type: THREE.HalfFloatType, depthBuffer: false };
+    this.rtA = new THREE.WebGLRenderTarget(2, 2, o);
+    this.rtB = new THREE.WebGLRenderTarget(2, 2, o);
+  }
+
+  setSize(w: number, h: number) {
+    this.rtA.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.rtB.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+  }
+
+  render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
+    const w = this.rtA.width;
+    const h = this.rtA.height;
+    this.bright.uniforms.tDiffuse.value = read.texture;
+    this.quad.material = this.bright;
+    renderer.setRenderTarget(this.rtA);
+    this.quad.render(renderer);
+    this.blur.uniforms.tDiffuse.value = this.rtA.texture;
+    (this.blur.uniforms.uDir.value as THREE.Vector2).set(1.6 / w, 0);
+    this.quad.material = this.blur;
+    renderer.setRenderTarget(this.rtB);
+    this.quad.render(renderer);
+    this.blur.uniforms.tDiffuse.value = this.rtB.texture;
+    (this.blur.uniforms.uDir.value as THREE.Vector2).set(0, 1.6 / h);
+    renderer.setRenderTarget(this.rtA);
+    this.quad.render(renderer);
+  }
+
+  dispose() {
+    this.rtA.dispose();
+    this.rtB.dispose();
+    this.bright.dispose();
+    this.blur.dispose();
+    this.quad.dispose();
+  }
+}
+
+export class PostFX {
+  readonly material: THREE.ShaderMaterial;
+  private composer: EffectComposer;
+  private overlayPass: RenderPass;
+  private bloom = new CheapBloomPass();
+  private bloomOn = false;
+  private grade: ShaderPass;
+  private target: THREE.WebGLRenderTarget;
+
+  constructor(renderer: THREE.WebGLRenderer, world: THREE.Scene, camera: THREE.Camera, overlay: THREE.Scene, overlayCam: THREE.Camera, o: PostOpts) {
+    this.target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: o.samples, depthBuffer: true });
+    this.composer = new EffectComposer(renderer, this.target);
+    this.overlayPass = new RenderPass(overlay, overlayCam);
+    this.overlayPass.clear = false;
+    this.overlayPass.clearDepth = true;
+    this.grade = new ShaderPass({
       vertexShader: vert,
       fragmentShader: frag,
       uniforms: {
-        tScene: { value: this.target.texture },
+        tDiffuse: { value: null },
+        tBloom: { value: this.bloom.rtA.texture },
+        uBloom: { value: 0 },
         uVision: { value: 0 },
         uTime: { value: 0 },
         uExposure: { value: 1 },
@@ -117,43 +205,49 @@ export class PostFX {
         uRes: { value: new THREE.Vector2(2, 2) },
         uSunColor: { value: new THREE.Color("#ffb05c") },
       },
-      depthTest: false,
-      depthWrite: false,
     });
-    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
-    this.quad.frustumCulled = false;
-    this.scene.add(this.quad);
+    this.material = this.grade.material;
+    this.material.uniforms.tBloom.value = this.bloom.rtA.texture;
+    this.composer.addPass(new RenderPass(world, camera));
+    this.composer.addPass(this.overlayPass);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(this.grade);
+    this.setEffects(o);
+  }
+
+  setEffects(o: PostOpts) {
+    this.bloomOn = o.bloom;
+    if (this.target.samples !== o.samples) {
+      this.target.samples = o.samples;
+      this.composer.reset(this.target);
+    }
+    this.setVision(false);
   }
 
   setSize(w: number, h: number) {
-    this.target.setSize(w, h);
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(w, h);
     (this.material.uniforms.uRes.value as THREE.Vector2).set(w, h);
   }
 
-  setSamples(n: number) {
-    if (this.target.samples === n) return;
-    this.target.samples = n;
-    this.target.dispose();
+  /** bloom strength per mission (moody port vs. bright desert) */
+  bloomStrength = 0.55;
+
+  setVision(thermal: boolean) {
+    const on = this.bloomOn && !thermal;
+    this.bloom.enabled = on;
+    this.material.uniforms.uBloom.value = on ? this.bloomStrength : 0;
   }
 
-  /** world + overlay (rifle) into the HDR target, then grade to screen */
-  render(renderer: THREE.WebGLRenderer, world: THREE.Scene, camera: THREE.Camera, overlay?: THREE.Scene, overlayCam?: THREE.Camera) {
-    renderer.setRenderTarget(this.target);
-    renderer.autoClear = true;
-    renderer.render(world, camera);
-    if (overlay && overlayCam) {
-      renderer.autoClear = false;
-      renderer.clearDepth();
-      renderer.render(overlay, overlayCam);
-      renderer.autoClear = true;
-    }
-    renderer.setRenderTarget(null);
-    renderer.render(this.scene, this.cam);
+  render(dt: number, withOverlay: boolean) {
+    this.overlayPass.enabled = withOverlay;
+    this.composer.render(dt);
   }
 
   dispose() {
+    this.bloom.dispose();
+    this.grade.dispose();
+    this.composer.dispose();
     this.target.dispose();
-    this.material.dispose();
-    this.quad.geometry.dispose();
   }
 }

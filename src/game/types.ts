@@ -13,12 +13,17 @@ export interface QualityProfile {
   godrays: boolean;
   particles: number;
   terrainSegments: number;
+  /** half-resolution HDR bloom (3 draw calls) */
+  bloom: boolean;
+  /** real HDRI sky resolution */
+  hdri: "1k" | "2k";
+  msaa: number;
 }
 
 export const QUALITY: Record<Quality, QualityProfile> = {
-  Ultra: { pixelRatio: 2, shadowMap: 2048, shadows: true, godrays: true, particles: 1, terrainSegments: 200 },
-  High: { pixelRatio: 1.5, shadowMap: 1024, shadows: true, godrays: true, particles: 0.7, terrainSegments: 150 },
-  Medium: { pixelRatio: 1, shadowMap: 512, shadows: false, godrays: false, particles: 0.45, terrainSegments: 100 },
+  Ultra: { pixelRatio: 2, shadowMap: 4096, shadows: true, godrays: true, particles: 1, terrainSegments: 256, bloom: true, hdri: "2k", msaa: 4 },
+  High: { pixelRatio: 1.5, shadowMap: 2048, shadows: true, godrays: true, particles: 0.8, terrainSegments: 180, bloom: false, hdri: "2k", msaa: 2 },
+  Medium: { pixelRatio: 1, shadowMap: 1024, shadows: true, godrays: false, particles: 0.5, terrainSegments: 110, bloom: false, hdri: "1k", msaa: 0 },
 };
 
 export type ObjectiveState = "active" | "done" | "failed";

@@ -10,6 +10,7 @@ import { boreDirection, Projectile, solveHoldover, type Holdover } from "./balli
 import { BULLET_CAM_SCALE, BulletCam } from "./effects/bulletCam";
 import { FX } from "./effects/fx";
 import { PostFX } from "./graphics/postfx";
+import { loadHDRI, setMaxAnisotropy } from "./graphics/assetLibrary";
 import { createSky, type SkyRig } from "./graphics/sky";
 import { flashSprite, radialSprite } from "./graphics/textures";
 import { VISION_INDEX, VISION_UNIFORMS } from "./graphics/vision";
@@ -74,6 +75,18 @@ export interface EngineOptions {
 }
 
 const BASE_FOV = 62;
+
+/** per-mission HDRI exposure matching (background / IBL / fog blend) */
+const HDRI_LOOK: Record<MissionId, { background: number; environment: number; fogBlend: number }> = {
+  tangier: { background: 0.35, environment: 0.28, fogBlend: 0.12 },
+  atlas: { background: 0.9, environment: 0.85, fogBlend: 0.75 },
+  merzouga: { background: 0.8, environment: 0.75, fogBlend: 0.35 },
+  casablanca: { background: 0.4, environment: 0.3, fogBlend: 0.12 },
+  toubkal: { background: 0.07, environment: 0.05, fogBlend: 0 },
+};
+
+/** bloom strength per mission: moody night port, bright desert sun */
+const BLOOM: Record<MissionId, number> = { tangier: 0.22, atlas: 0.35, merzouga: 0.6, casablanca: 0.4, toubkal: 0.45 };
 /** "كتم النفس" slows the world */
 export const HOLD_BREATH_SCALE = 0.45;
 
@@ -159,11 +172,9 @@ export class AtlasHawkEngine {
     this.renderer.info.autoReset = false;
     VISION_UNIFORMS.uVision.value = 0;
 
-    this.post = new PostFX(opts.quality === "Medium" ? 0 : opts.quality === "High" ? 2 : 4);
     this.scene.fog = new THREE.FogExp2(new THREE.Color(this.def.fogColor).getHex(), this.def.fogDensity);
     this.sky = createSky(this.renderer, this.scene, this.def.sky);
     this.sky.setShadowQuality(q.shadowMap, q.shadows);
-    (this.post.material.uniforms.uSunColor.value as THREE.Color).set(this.def.sky.sun);
 
     const w = this.def.wind;
     const rad = THREE.MathUtils.degToRad(w.dir);
@@ -195,6 +206,11 @@ export class AtlasHawkEngine {
     this.bulletCam = new BulletCam(this.sky.envTexture);
     this.scene.add(this.bulletCam.group);
     this.rifle = new RifleView(this.loadout.rifle.id, this.sky.envTexture, flashSprite());
+    this.post = new PostFX(this.renderer, this.scene, this.camera, this.rifle.scene, this.rifle.camera, { samples: q.msaa, bloom: q.bloom });
+    this.post.bloomStrength = BLOOM[this.def.id];
+    (this.post.material.uniforms.uSunColor.value as THREE.Color).set(this.def.sky.sun);
+    setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    this.loadRealWorldAssets(q.hdri);
     this.weather = new WeatherSystem(this.def.weather, this.windBase, q.particles);
     this.scene.add(this.weather.group);
     this.camera.position.copy(this.sniper);
@@ -211,6 +227,24 @@ export class AtlasHawkEngine {
     });
     void loadGLB(GUARD_GLB, { size: 1.8, fit: "height", kind: "character", heat: 0.92 }).then((m) => {
       if (m && !this.disposed) this.guards.useModel(m);
+    });
+  }
+
+  /** photoreal upgrade: HDRI sky + image-based lighting, matched sun & haze */
+  private loadRealWorldAssets(res: "1k" | "2k") {
+    const day = this.def.env === "pass" || this.def.env === "desert";
+    const look = HDRI_LOOK[this.def.id];
+    void loadHDRI(this.def.id, res).then((h) => {
+      if (!h || this.disposed) return;
+      this.sky.useHDRI(h, { matchSun: day, background: look.background, environment: look.environment });
+      this.rifle.scene.environment = this.sky.envTexture;
+      // blend the fog toward the real horizon so haze meets the sky seamlessly
+      const fog = this.scene.fog as THREE.FogExp2;
+      const hz = h.horizon.clone().multiplyScalar(look.background);
+      const m = Math.max(hz.r, hz.g, hz.b);
+      if (m > 4) hz.multiplyScalar(4 / m);
+      fog.color.lerp(hz, look.fogBlend);
+      if (day) (this.post.material.uniforms.uSunColor.value as THREE.Color).set(this.def.sky.sun);
     });
   }
 
@@ -309,7 +343,7 @@ export class AtlasHawkEngine {
     this.quality = q;
     const p = QUALITY[q];
     this.sky.setShadowQuality(p.shadowMap, p.shadows);
-    this.post.setSamples(q === "Medium" ? 0 : q === "High" ? 2 : 4);
+    this.post.setEffects({ samples: p.msaa, bloom: p.bloom });
     this.pixelScale = 1;
     this.resize(this.width, this.height);
   }
@@ -652,8 +686,10 @@ export class AtlasHawkEngine {
         u.uGodray.value = clamp(1.6 - Math.max(Math.abs(sp.x), Math.abs(sp.y)), 0, 1);
       }
     }
+    this.post.setVision(this.vision === "thermal");
+    this.sky.setBackgroundVisible(this.vision !== "thermal");
     this.renderer.info.reset();
-    this.post.render(this.renderer, this.scene, this.camera, this.bulletCam.active ? undefined : this.rifle.scene, this.rifle.camera);
+    this.post.render(realDt, !this.bulletCam.active);
     this.drawCalls = this.renderer.info.render.calls;
 
     this.audio.update(realDt, (gust + 1) / 2, this.heartRate, this.holding);

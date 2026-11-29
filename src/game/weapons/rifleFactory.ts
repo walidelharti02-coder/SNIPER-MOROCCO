@@ -7,6 +7,7 @@ import * as THREE from "three";
 import type { RifleId } from "../types";
 import { withHeat } from "../graphics/vision";
 import { MergeBuilder } from "../world/structures";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 interface Shell {
   mesh: THREE.Mesh;
@@ -109,7 +110,9 @@ export class RifleView {
     const handleGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.07, 8).rotateZ(Math.PI / 2).translate(0.035, 0, 0);
     const knobGeo = new THREE.SphereGeometry(0.013, 12, 8).translate(0.072, 0, 0);
     this.geos.push(handleGeo, knobGeo);
-    this.bolt.add(new THREE.Mesh(handleGeo, metal), new THREE.Mesh(knobGeo, accent));
+    const boltGeo = mergeGeometries([handleGeo.toNonIndexed(), knobGeo.toNonIndexed()]) ?? handleGeo;
+    this.geos.push(boltGeo);
+    this.bolt.add(new THREE.Mesh(boltGeo, accent));
     this.bolt.position.set(0.02, 0.02, 0.1);
     this.gun.add(this.bolt);
 
