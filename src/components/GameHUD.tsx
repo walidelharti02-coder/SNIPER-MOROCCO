@@ -228,8 +228,32 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
               <div className="absolute inset-x-0 top-0 bg-black transition-transform duration-500 ease-out" style={{ height: bar, transform: `translateY(${shown ? 0 : -bar - 2}px)` }} />
               <div className="absolute inset-x-0 bottom-0 bg-black transition-transform duration-500 ease-out" style={{ height: bar, transform: `translateY(${shown ? 0 : bar + 2}px)` }} />
               {shown && (
-                <div className="absolute left-1/2 -translate-x-1/2 text-xs font-black tracking-[0.4em] text-amber-300/90" style={{ bottom: Math.max(8, bar - 26) }}>
-                  BULLET CAM · 0.12x
+                <div className="absolute inset-x-0" style={{ top: bar, bottom: bar }} dir="ltr">
+                  {/* camera frame: corner brackets, bullet icon, compass ticks, range + result */}
+                  {[
+                    "left-4 top-4 border-l-2 border-t-2",
+                    "right-4 top-4 border-r-2 border-t-2",
+                    "left-4 bottom-4 border-b-2 border-l-2",
+                    "right-4 bottom-4 border-b-2 border-r-2",
+                  ].map((c) => (
+                    <div key={c} className={`absolute h-[18%] w-[9%] border-white/45 ${c}`} />
+                  ))}
+                  <svg className="absolute left-8 top-8 opacity-80" width="54" height="16" viewBox="0 0 54 16">
+                    <rect x="2" y="3" width="34" height="10" rx="1.5" fill="none" stroke="white" strokeWidth="1.5" />
+                    <path d="M36 3h6c6 0 10 3 10 5s-4 5-10 5h-6z" fill="white" />
+                  </svg>
+                  <div className="absolute left-1/2 top-6 flex -translate-x-1/2 items-end gap-[7px] opacity-70">
+                    {Array.from({ length: 31 }, (_, i) => (
+                      <div key={i} className="w-px bg-white" style={{ height: i === 15 ? 12 : i % 5 === 0 ? 8 : 4 }} />
+                    ))}
+                  </div>
+                  <div className="absolute left-1/2 top-2 -translate-x-1/2 text-[10px] text-white/80">▼</div>
+                  {hud.bulletInfo && (
+                    <div className="absolute right-10 top-8 text-2xl font-semibold tracking-wide text-white/90 drop-shadow-[0_2px_4px_black]" dir="rtl">
+                      {hud.bulletInfo.label} · <span dir="ltr">{hud.bulletInfo.distance} m</span>
+                    </div>
+                  )}
+                  <div className="absolute bottom-6 left-1/2 -translate-x-1/2 text-3xl font-semibold tracking-[0.12em] text-white/85 drop-shadow-[0_2px_6px_black]">BULLET CAM · 0.12x</div>
                 </div>
               )}
             </>

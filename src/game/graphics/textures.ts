@@ -256,3 +256,66 @@ export function textileTexture(): THREE.CanvasTexture {
   grain(g, 256, 256, 3000, 79, ["rgba(0,0,0,0.15)", "rgba(255,255,255,0.08)"], 2);
   return tex(c);
 }
+
+/** Hassan II minaret / prayer-hall façade: carved marble with lit pointed
+ *  arches, green zellige bands — map + matching emissive (floodlit at night) */
+export function mosqueFacade(seed: number): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
+  const S = 512;
+  const a = canvas(S, S);
+  const e = canvas(S, S);
+  const g = a.g;
+  const ge = e.g;
+  g.fillStyle = "#d8cfbd";
+  g.fillRect(0, 0, S, S);
+  grain(g, S, S, 6000, seed, ["#cfc5b1", "#e2d9c7", "#c6bba5"], 2);
+  ge.fillStyle = "#000";
+  ge.fillRect(0, 0, S, S);
+  // green zellige bands
+  for (const y of [0, 236]) {
+    g.fillStyle = "#1f6a4d";
+    g.fillRect(0, y, S, 40);
+    for (let x = 0; x < S; x += 32) {
+      g.fillStyle = "#e7d9a6";
+      g.beginPath();
+      g.moveTo(x + 16, y + 6);
+      g.lineTo(x + 26, y + 20);
+      g.lineTo(x + 16, y + 34);
+      g.lineTo(x + 6, y + 20);
+      g.closePath();
+      g.fill();
+    }
+    ge.fillStyle = "rgba(60,255,140,0.35)";
+    ge.fillRect(0, y, S, 40);
+  }
+  // carved pointed arches (lit from inside)
+  const arch = (x: number, y: number, w: number, h: number) => {
+    const path = (ctx: CanvasRenderingContext2D) => {
+      ctx.beginPath();
+      ctx.moveTo(x, y + h);
+      ctx.lineTo(x, y + w * 0.6);
+      ctx.quadraticCurveTo(x, y, x + w / 2, y - w * 0.15);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + w * 0.6);
+      ctx.lineTo(x + w, y + h);
+      ctx.closePath();
+    };
+    path(g);
+    g.fillStyle = "#3a2f22";
+    g.fill();
+    g.strokeStyle = "#b9a988";
+    g.lineWidth = 3;
+    g.stroke();
+    path(ge);
+    ge.fillStyle = "rgba(255,214,150,0.95)";
+    ge.fill();
+  };
+  for (let k = 0; k < 4; k++) arch(28 + k * 120, 70, 60, 150);
+  for (let k = 0; k < 8; k++) arch(14 + k * 62, 300, 34, 90);
+  // geometric carving lattice
+  g.strokeStyle = "rgba(120,100,70,0.35)";
+  g.lineWidth = 1;
+  for (let x = 0; x < S; x += 16)
+    for (let y = 400; y < S; y += 16) {
+      g.strokeRect(x + 2, y + 2, 12, 12);
+    }
+  return { map: tex(a.c), emissive: tex(e.c) };
+}

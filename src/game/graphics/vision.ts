@@ -30,7 +30,7 @@ export function withHeat<T extends Patchable>(mat: T, heat: number): T {
         /* glsl */ `#include <dithering_fragment>
         if (uVision > 0.5 && uVision < 1.5) {
           float lumT = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-          float hv = uHeat + clamp(lumT, 0.0, 1.0) * 0.1;
+          float hv = uHeat + clamp(lumT, 0.0, 1.0) * 0.32;
           gl_FragColor = vec4(hv, hv, hv, 1.0);
         } else if (uVision > 1.5) {
           gl_FragColor.rgb += vec3(uHeat * uHeat * 0.4);

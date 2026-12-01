@@ -1,12 +1,9 @@
-// AAA first-person rifle (modern procedural models, see sniperModels.ts)
-// "bolt_action_rifle_7_62" (real diffuse / normal / ARM maps) upgraded to
-// clearcoated physical PBR, curved transmissive scope glass (ior 1.5),
-// sculpted gloved hands, idle micro-sway, recoil kick, an animated
-// two-part bolt, muzzle flash + smoke wisps, scope glint and physically
-// spinning brass (the model's own 7.62×54 cartridge).
-// A procedural multi-part rifle is built first so something sharp is on
-// screen instantly; a user GLB (public/models/weapons) overrides both.
-// Rendered in its own overlay scene so it never clips into the world.
+// First-person sniper rifle view: detailed modern procedural rifles
+// (sniperModels.ts) with gloved hands, idle micro-sway, recoil spring,
+// animated bolt / charging handle, muzzle flash + smoke wisps, scope glint
+// on the coated objective lens and physically tumbling brass. A user GLB
+// (public/models/weapons) can still override the rifle. Rendered in its own
+// overlay scene so it never clips into the world.
 
 import * as THREE from "three";
 import type { RifleId } from "../types";

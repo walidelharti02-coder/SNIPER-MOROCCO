@@ -326,7 +326,7 @@ export function vehicleUberMaterial(): THREE.MeshStandardMaterial & { userData: 
           "#include <dithering_fragment>",
           `#include <dithering_fragment>
           if (uVision > 0.5 && uVision < 1.5) {
-            float hv = max(vPBR.w, uBurnt * 0.85) + clamp(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0) * 0.1;
+            float hv = max(vPBR.w, uBurnt * 0.85) + clamp(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0) * 0.32;
             gl_FragColor = vec4(hv, hv, hv, 1.0);
           } else if (uVision > 1.5) {
             gl_FragColor.rgb += vec3(vPBR.w * vPBR.w * 0.4);

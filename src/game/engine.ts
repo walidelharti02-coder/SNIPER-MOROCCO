@@ -76,6 +76,8 @@ export interface HudState {
   caliber: string;
   /** compass heading of the view, degrees (0 = north / -Z) */
   heading: number;
+  /** Bullet Cam caption: distance + predicted result */
+  bulletInfo: { distance: number; label: string } | null;
   reloading: boolean;
   ads: boolean;
   health: number;
@@ -157,7 +159,7 @@ const TEAM_SUPPLY_CD = 40;
 
 /** per-mission HDRI exposure matching (background / IBL / fog blend) */
 const HDRI_LOOK: Record<MissionId, { background: number; environment: number; fogBlend: number }> = {
-  tangier: { background: 0.35, environment: 0.28, fogBlend: 0.12 },
+  tangier: { background: 0.11, environment: 0.3, fogBlend: 0.55 },
   atlas: { background: 0.9, environment: 0.85, fogBlend: 0.75 },
   merzouga: { background: 0.8, environment: 0.75, fogBlend: 0.35 },
   casablanca: { background: 0.4, environment: 0.3, fogBlend: 0.12 },
@@ -167,7 +169,7 @@ const HDRI_LOOK: Record<MissionId, { background: number; environment: number; fo
 };
 
 /** bloom strength per mission: moody night port, bright desert sun */
-const BLOOM: Record<MissionId, number> = { tangier: 0.22, atlas: 0.35, merzouga: 0.6, casablanca: 0.4, toubkal: 0.45, fes: 0.5, tangier_raid: 0.26 };
+const BLOOM: Record<MissionId, number> = { tangier: 0.22, atlas: 0.35, merzouga: 0.6, casablanca: 0.22, toubkal: 0.45, fes: 0.5, tangier_raid: 0.26 };
 /** "كتم النفس" slows the world */
 export const HOLD_BREATH_SCALE = 0.45;
 
@@ -243,6 +245,7 @@ export class AtlasHawkEngine {
   private gunViews: Partial<Record<GunDef["cls"], GunView>> = {};
   private ammo: Record<GunDef["cls"], { mag: number; reserve: number }>;
   private sniperAmmo = { mag: 5, reserve: 20 };
+  private bulletInfo: HudState["bulletInfo"] = null;
   private shotMeta = new WeakMap<Projectile, GunDef>();
   private triggerDown = false;
   private ads = false;
@@ -925,6 +928,10 @@ export class AtlasHawkEngine {
       const longHead = ph.kind === "guard" && ph.headshot && ph.distance > 350;
       if (longHead || this.scenario.wouldFinish(ph)) {
         this.bulletCam.start(p, ph.distance);
+        this.bulletInfo = {
+          distance: Math.round(ph.distance),
+          label: ph.headshot ? "ضربة رأس !" : ph.kind === "vehicle-tire" ? "الرويضة !" : ph.kind.endsWith("engine") ? "المحرك !" : ph.kind === "transformer" ? "الترانسفو !" : "إصابة !",
+        };
         this.audio.bulletWhoosh();
       }
     }
@@ -1426,6 +1433,7 @@ export class AtlasHawkEngine {
       ammo: { mag: a.mag, reserve: a.reserve, size: g ? g.mag : this.loadout.rifle.mag },
       caliber: g ? (g.cls === "ar" ? "5.56mm" : "9mm") : this.loadout.rifle.caliber,
       heading: Math.round(((((-this.yaw * 180) / Math.PI) % 360) + 360) % 360),
+      bulletInfo: this.bulletCam.active ? this.bulletInfo : null,
       reloading: this.reloadT > 0,
       ads: this.ads,
       health: Math.round(this.health),

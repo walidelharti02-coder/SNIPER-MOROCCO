@@ -581,7 +581,7 @@ export interface GradePreset {
 
 export const GRADES: Record<string, GradePreset> = {
   // rainy noir: teal shadows, amber highlights
-  tangier: { shadow: "#4f8a96", high: "#f2c08c", split: 0.34, sat: 0.92, contrast: 1.1, grain: 0.025 },
+  tangier: { shadow: "#3f8a96", high: "#f0b878", split: 0.4, sat: 0.9, contrast: 1.12, grain: 0.025 },
   // crisp, desaturated mountain thriller
   atlas: { shadow: "#7f93a3", high: "#efe7da", split: 0.26, sat: 0.8, contrast: 1.12, grain: 0.018 },
   // warm golden ochre
@@ -599,13 +599,13 @@ export const GRADES: Record<string, GradePreset> = {
 /** per-mission atmosphere (height fog + fog banks + AO) */
 export const ATMOS: Record<string, AtmosPreset> = {
   // harbour mist sliding over the black water
-  tangier: { density: 0.0035, falloff: 0.06, base: 0, skyHaze: 0.5, scatter: 0.4, bank: 0.012, bankScale: 0.012, bankBase: -2, bankTop: 14, bankDist: 900, bankWind: [0.012, 0.004], bankColor: "#2a3346", ao: 0.75 },
+  tangier: { density: 0.0022, falloff: 0.05, base: 0, skyHaze: 0.45, scatter: 0.35, bank: 0.006, bankScale: 0.01, bankBase: -2, bankTop: 12, bankDist: 1200, bankWind: [0.012, 0.004], bankColor: "#24303c", ao: 0.75 },
   // clouds rolling through the valley below the sniper ledge
   atlas: { density: 0.00045, falloff: 0.006, base: 0, skyHaze: 0.35, scatter: 0.5, bank: 0.0022, bankScale: 0.0036, bankBase: 95, bankTop: 185, bankDist: 2600, bankWind: [0.006, 0.0015], bankColor: "#d6dade", ao: 0.65 },
   // sand-laden air, warm in-scatter toward the setting sun
   merzouga: { density: 0.004, falloff: 0.03, base: 0, skyHaze: 0.75, scatter: 1.1, bank: 0.01, bankScale: 0.006, bankBase: -2, bankTop: 22, bankDist: 1500, bankWind: [0.03, 0.01], bankColor: "#c48a52", ao: 0.6 },
   // storm haze over the rooftops
-  casablanca: { density: 0.0025, falloff: 0.02, base: 0, skyHaze: 0.55, scatter: 0.3, bank: 0.004, bankScale: 0.006, bankBase: 0, bankTop: 30, bankDist: 1200, bankWind: [0.01, 0.006], bankColor: "#20263a", ao: 0.75 },
+  casablanca: { density: 0.0014, falloff: 0.012, base: 0, skyHaze: 0.5, scatter: 0.3, bank: 0.003, bankScale: 0.006, bankBase: 0, bankTop: 26, bankDist: 1200, bankWind: [0.01, 0.006], bankColor: "#20263a", ao: 0.75 },
   // cold valley mist under the base
   toubkal: { density: 0.002, falloff: 0.03, base: -10, skyHaze: 0.4, scatter: 0.3, bank: 0.006, bankScale: 0.008, bankBase: -20, bankTop: 8, bankDist: 1200, bankWind: [0.008, 0.003], bankColor: "#0c1426", ao: 0.7 },
   // golden dust in the medina

@@ -61,7 +61,7 @@ export class WeatherSystem {
       this.addPoints(Math.floor(1500 * density), wind.clone().multiplyScalar(1.6), new THREE.Vector3(200, 50, 200), 0.6, "#e8eef2", 0.25, 110);
     }
     if (kind === "sandstorm") {
-      this.addPoints(Math.floor(5000 * density), wind.clone().multiplyScalar(2.2), new THREE.Vector3(160, 40, 220), 1.4, "#d9a66b", 0.5, 90);
+      this.addPoints(Math.floor(5000 * density), wind.clone().multiplyScalar(2.2), new THREE.Vector3(160, 40, 220), 0.6, "#d9a66b", 0.32, 90);
       this.addLines(Math.floor(900 * density), wind.clone().multiplyScalar(3), new THREE.Vector3(200, 40, 260), 5, "#f0c38a", 0.18, 110);
     }
   }

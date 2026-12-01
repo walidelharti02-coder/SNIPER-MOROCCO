@@ -37,9 +37,9 @@ function wearTexture(base: string, seed: number, size = 512): THREE.CanvasTextur
   let s = seed;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   // mottled cerakote
-  for (let i = 0; i < 2600; i++) {
-    const r = 1 + rnd() * 6;
-    g.fillStyle = `rgba(${rnd() < 0.5 ? "0,0,0" : "255,255,255"},${0.02 + rnd() * 0.04})`;
+  for (let i = 0; i < 5000; i++) {
+    const r = 0.5 + rnd() * 1.8;
+    g.fillStyle = `rgba(${rnd() < 0.5 ? "0,0,0" : "255,255,255"},${0.015 + rnd() * 0.03})`;
     g.beginPath();
     g.arc(rnd() * size, rnd() * size, r, 0, Math.PI * 2);
     g.fill();

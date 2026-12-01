@@ -4,7 +4,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 
 const HDRI = {
-  tangier: "golden_bay",
+  tangier: "approaching_storm",
+  tangier_raid: "golden_bay",
   atlas: "fouriesburg_mountain_cloudy",
   merzouga: "rogland_sunset",
   casablanca: "blue_lagoon_night",

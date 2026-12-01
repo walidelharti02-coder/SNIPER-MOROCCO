@@ -64,7 +64,7 @@ export interface HdriResult {
 }
 
 /** missions that share a sky with another chapter */
-const HDRI_FILE: Partial<Record<MissionId, MissionId>> = { fes: "merzouga", tangier_raid: "tangier" };
+const HDRI_FILE: Partial<Record<MissionId, MissionId>> = { fes: "merzouga" };
 const hdriUrl = (id: MissionId, res: "1k" | "2k") => `/assets/hdri/${HDRI_FILE[id] ?? id}_${res}.hdr`;
 
 export async function loadHDRI(mission: MissionId, res: "1k" | "2k"): Promise<HdriResult | null> {
@@ -281,19 +281,19 @@ export function upgradeInstanced(
 // ---------------------------------------------------------------- prefetch
 
 const MISSION_TEXTURES: Record<MissionId, PbrName[]> = {
-  tangier: ["brushed_concrete", "corrugated_iron_02"],
+  tangier: ["worn_asphalt", "brushed_concrete", "container_side", "rusty_metal_02"],
   atlas: ["rocks_ground_02", "dry_riverbed_rock", "gravel_road", "cliff_side"],
-  merzouga: ["aerial_sand", "patterned_clay_plaster"],
+  merzouga: ["sand_02", "patterned_clay_plaster", "palm_tree_bark"],
   casablanca: ["asphalt_02", "brushed_concrete"],
   toubkal: ["snow_02", "aerial_rocks_02", "brushed_concrete"],
   fes: ["patterned_clay_plaster", "aerial_rocks_02"],
-  tangier_raid: ["brushed_concrete", "corrugated_iron_02"],
+  tangier_raid: ["worn_asphalt", "brushed_concrete", "container_side", "rusty_metal_02"],
 };
 
 const MISSION_PROPS: Record<MissionId, PropName[]> = {
   tangier: ["barrel_03", "wooden_military_crate", "concrete_road_barrier"],
   atlas: ["namaqualand_boulder_02", "rock_face_01", "boulder_01", "shrub_04"],
-  merzouga: ["barrel_03", "namaqualand_boulder_02"],
+  merzouga: ["barrel_03", "namaqualand_boulder_02", "shrub_04"],
   casablanca: ["concrete_road_barrier"],
   toubkal: ["barrel_03", "wooden_military_crate", "concrete_road_barrier", "namaqualand_boulder_02", "portable_searchlight"],
   fes: ["barrel_03", "wooden_military_crate"],
