@@ -18,12 +18,16 @@ export interface QualityProfile {
   /** real HDRI sky resolution */
   hdri: "1k" | "2k";
   msaa: number;
+  /** half-res screen-space ambient occlusion */
+  ao: boolean;
+  /** ray-march steps for fog banks (0 = analytic height fog only) */
+  fogSteps: number;
 }
 
 export const QUALITY: Record<Quality, QualityProfile> = {
-  Ultra: { pixelRatio: 2, shadowMap: 4096, shadows: true, godrays: true, particles: 1, terrainSegments: 256, bloom: true, hdri: "2k", msaa: 4 },
-  High: { pixelRatio: 1.5, shadowMap: 2048, shadows: true, godrays: true, particles: 0.8, terrainSegments: 180, bloom: false, hdri: "2k", msaa: 2 },
-  Medium: { pixelRatio: 1, shadowMap: 1024, shadows: true, godrays: false, particles: 0.5, terrainSegments: 110, bloom: false, hdri: "1k", msaa: 0 },
+  Ultra: { pixelRatio: 2, shadowMap: 4096, shadows: true, godrays: true, particles: 1, terrainSegments: 256, bloom: true, hdri: "2k", msaa: 4, ao: true, fogSteps: 7 },
+  High: { pixelRatio: 1.5, shadowMap: 2048, shadows: true, godrays: true, particles: 0.8, terrainSegments: 180, bloom: true, hdri: "2k", msaa: 2, ao: true, fogSteps: 5 },
+  Medium: { pixelRatio: 1, shadowMap: 1024, shadows: true, godrays: false, particles: 0.5, terrainSegments: 110, bloom: false, hdri: "1k", msaa: 0, ao: false, fogSteps: 3 },
 };
 
 export type ObjectiveState = "active" | "done" | "failed";

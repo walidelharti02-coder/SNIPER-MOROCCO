@@ -14,6 +14,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { LoadedModel } from "../assets/glbLoader";
 import { upgradeInstanced } from "../graphics/assetLibrary";
+import { buildBoat, buildCar, buildMRAP, buildTechnical, buildTruck, vehicleUberMaterial, type PartLook } from "./vehicleModels";
 
 // ------------------------------------------------------------- helpers
 
@@ -469,7 +470,7 @@ const turn = (from: number, to: number, k: number) => {
 
 // ------------------------------------------------------------- vehicles
 
-export type VehicleKind = "truck" | "car" | "boat";
+export type VehicleKind = "truck" | "car" | "boat" | "mrap" | "technical";
 export type VehicleState = "waiting" | "moving" | "disabled" | "destroyed" | "arrived";
 
 export interface VehicleMaterials {
@@ -479,6 +480,10 @@ export interface VehicleMaterials {
   tire: THREE.Material;
   engine: THREE.Material;
   light: THREE.Material;
+  canvas: THREE.Material;
+  canvas2: THREE.Material;
+  metal: THREE.Material;
+  tail: THREE.Material;
 }
 
 export function createVehicleMaterials(paint: string, paintHeat = 0.4): VehicleMaterials {
@@ -489,6 +494,10 @@ export function createVehicleMaterials(paint: string, paintHeat = 0.4): VehicleM
     tire: withHeat(new THREE.MeshStandardMaterial({ color: "#101010", roughness: 0.9 }), 0.55),
     engine: withHeat(new THREE.MeshStandardMaterial({ color: "#3a3a3a", roughness: 0.5, metalness: 0.7 }), 0.95),
     light: withHeat(new THREE.MeshStandardMaterial({ color: "#fff5d6", emissive: "#fff1c4", emissiveIntensity: 3 }), 0.7),
+    canvas: withHeat(new THREE.MeshStandardMaterial({ color: new THREE.Color(paint).lerp(new THREE.Color("#6f6a4e"), 0.55), roughness: 0.95 }), 0.3),
+    canvas2: withHeat(new THREE.MeshStandardMaterial({ color: new THREE.Color(paint).lerp(new THREE.Color("#3e3b2c"), 0.6), roughness: 0.95 }), 0.3),
+    metal: withHeat(new THREE.MeshStandardMaterial({ color: "#8a8d90", roughness: 0.35, metalness: 0.9 }), 0.4),
+    tail: withHeat(new THREE.MeshStandardMaterial({ color: "#5a0d0a", emissive: "#ff2a12", emissiveIntensity: 1.6 }), 0.5),
   };
 }
 
@@ -544,47 +553,30 @@ export class Vehicle {
     }
     this.length = acc;
     const mb = new MergeBuilder();
-    if (o.kind === "truck") {
-      mb.box("paint", 2.5, 2.2, 2.3, 0, 1.55, 2.6, 0, false, 2);
-      mb.box("glass", 2.3, 0.8, 0.1, 0, 2.15, 3.76, 0, false, 2);
-      mb.box("paint", 2.6, 2.8, 5.4, 0, 1.95, -1.4, 0, false, 2);
-      mb.box("dark", 2.62, 0.25, 5.42, 0, 0.6, -1.4, 0, false, 2);
-      mb.box("engine", 2.2, 0.9, 1.1, 0, 1.0, 3.6, 0, false, 2);
-      mb.box("dark", 2.6, 0.3, 0.25, 0, 0.6, 3.95, 0, false, 2);
-      mb.box("light", 0.35, 0.22, 0.05, 0.85, 1.25, 4.0, 0, false, 2);
-      mb.box("light", 0.35, 0.22, 0.05, -0.85, 1.25, 4.0, 0, false, 2);
-      for (const z of [2.6, -1.5, -2.9])
-        for (const x of [-1.2, 1.2]) {
-          mb.cylinder("tire", 0.55, 0.55, 0.45, x, 0.55, z, 14, false, 0, Math.PI / 2);
-          this.tires.push(new THREE.Vector3(x, 0.55, z));
-        }
-      this.boxes.push({ part: "engine", c: new THREE.Vector3(0, 1.1, 3.4), h: new THREE.Vector3(1.05, 0.65, 0.65) });
-      this.boxes.push({ part: "body", c: new THREE.Vector3(0, 1.8, 0), h: new THREE.Vector3(1.3, 1.25, 4.1) });
-      this.length = acc;
-    } else if (o.kind === "car") {
-      mb.box("paint", 2.0, 0.85, 4.9, 0, 0.75, 0, 0, false, 2);
-      mb.box("glass", 1.8, 0.6, 2.6, 0, 1.45, -0.3, 0, false, 2);
-      mb.box("paint", 1.84, 0.08, 2.4, 0, 1.78, -0.35, 0, false, 2);
-      mb.box("light", 0.4, 0.15, 0.05, 0.7, 0.85, 2.46, 0, false, 2);
-      mb.box("light", 0.4, 0.15, 0.05, -0.7, 0.85, 2.46, 0, false, 2);
-      for (const z of [1.55, -1.55])
-        for (const x of [-0.95, 0.95]) mb.cylinder("tire", 0.38, 0.38, 0.3, x, 0.38, z, 14, false, 0, Math.PI / 2);
-      this.boxes.push({ part: "body", c: new THREE.Vector3(0, 1.0, 0), h: new THREE.Vector3(1.0, 0.9, 2.45) });
-    } else {
-      // speedboat
-      mb.box("paint", 2.2, 0.9, 6.2, 0, 0.45, 0, 0, false, 2);
-      const bow = new THREE.ConeGeometry(1.1, 1.8, 4, 1).rotateX(Math.PI / 2).rotateZ(Math.PI / 4).scale(1, 0.45, 1).translate(0, 0.55, 3.9);
-      mb.add("paint", bow);
-      mb.box("dark", 1.4, 0.8, 1.0, 0, 1.2, 0.6, 0, false, 2);
-      mb.box("glass", 1.3, 0.5, 0.08, 0, 1.75, 1.1, 0, false, 2);
-      mb.box("engine", 0.55, 1.1, 0.55, 0, 0.8, -3.35, 0, false, 2);
-      mb.box("dark", 0.2, 0.9, 0.2, 0, 0.1, -3.4, 0, false, 2);
-      mb.box("light", 0.18, 0.18, 0.06, 0, 1.9, 1.15, 0, false, 2);
-      this.boxes.push({ part: "engine", c: new THREE.Vector3(0, 0.85, -3.35), h: new THREE.Vector3(0.34, 0.6, 0.34) });
-      this.boxes.push({ part: "body", c: new THREE.Vector3(0, 0.6, 0.2), h: new THREE.Vector3(1.1, 0.7, 3.4) });
+    const shape =
+      o.kind === "truck" ? buildTruck(mb) : o.kind === "mrap" ? buildMRAP(mb) : o.kind === "technical" ? buildTechnical(mb) : o.kind === "car" ? buildCar(mb) : buildBoat(mb);
+    this.boxes = shape.boxes;
+    this.tires = shape.tires;
+    // one mesh per vehicle: colours / PBR / heat baked per vertex
+    const looks: Record<string, PartLook> = {};
+    for (const [k, m] of Object.entries(mats) as [string, THREE.MeshStandardMaterial][]) {
+      const heat = (m.userData.uHeat as { value: number } | undefined)?.value ?? 0.3;
+      looks[k] = { color: m.color.clone(), rough: m.roughness, metal: m.metalness, emissive: m.emissive ? m.emissiveIntensity * (m.emissive.r + m.emissive.g + m.emissive.b > 0 ? 1 : 0) : 0, heat };
     }
-    this.meshes = mb.build(mats as unknown as Record<string, THREE.Material>, { cast: true, receive: false });
-    this.meshes.forEach((m) => this.group.add(m));
+    if (looks.light) looks.light.color = (mats.light as THREE.MeshStandardMaterial).emissive.clone();
+    if (looks.tail) looks.tail.color = (mats.tail as THREE.MeshStandardMaterial).emissive.clone();
+    if (looks.glass) {
+      looks.glass.rough = 0.05;
+      looks.glass.metal = 0.6;
+    }
+    const geo = mb.buildUber(looks);
+    this.uber = vehicleUberMaterial();
+    if (geo) {
+      const mesh = new THREE.Mesh(geo, this.uber);
+      mesh.castShadow = true;
+      this.meshes = [mesh];
+      this.group.add(mesh);
+    }
     this.place();
   }
 
@@ -635,12 +627,11 @@ export class Vehicle {
     if (this.state === "moving" || this.state === "waiting") this.state = "disabled";
   }
 
+  private uber: ReturnType<typeof vehicleUberMaterial> | null = null;
+
   destroy() {
     this.state = "destroyed";
-    this.meshes.forEach((m) => {
-      const mat = m.material as THREE.MeshStandardMaterial;
-      if (m.name.endsWith("paint")) m.material = blackened(mat);
-    });
+    if (this.uber) this.uber.userData.uBurnt.value = 1;
   }
 
   worldPoint(local: THREE.Vector3, out = new THREE.Vector3()) {
@@ -672,17 +663,8 @@ export class Vehicle {
 
   dispose() {
     this.meshes.forEach((m) => m.geometry.dispose());
+    this.uber?.dispose();
   }
-}
-
-const charred = new Map<THREE.Material, THREE.Material>();
-function blackened(m: THREE.MeshStandardMaterial): THREE.Material {
-  let c = charred.get(m);
-  if (!c) {
-    c = withHeat(new THREE.MeshStandardMaterial({ color: "#141210", roughness: 1 }), 0.9);
-    charred.set(m, c);
-  }
-  return c;
 }
 
 // ------------------------------------------------------------- props

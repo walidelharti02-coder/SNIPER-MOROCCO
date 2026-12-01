@@ -10,11 +10,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AtlasHawkEngine, HudState } from "@/game/engine";
 import type { MissionDef } from "@/game/missions/missions";
 import { shareScore, submitScore } from "@/game/social/leaderboard";
-import type { Quality } from "@/game/types";
 import ScopeOverlay from "./ScopeOverlay";
 import { Crosshair, DamageLayer, RadioPanel, StatusPanel } from "./CombatHUD";
 import type { RadioState, Teammate } from "@/game/ai/teammate";
 import { WEAPON_LABEL } from "@/game/weapons/guns";
+import { BreathArc, Compass, frost, Icon, RoundButton } from "./HudKit";
 
 const VISION_AR = { optical: "عادي", thermal: "حراري", night: "ليلي" } as const;
 const glass = "bg-black/50 backdrop-blur-md border border-white/10";
@@ -198,6 +198,22 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
       />
 
       {hud.scoped && !hud.bulletCam && <ScopeOverlay hud={hud} width={size.w} height={size.h} />}
+      {hud.scoped && !hud.bulletCam && playing && (
+        <div className="absolute left-5 top-1/2 flex -translate-y-1/2 flex-col items-center gap-2 text-white/85" dir="ltr">
+          <TapButton label="zoom in" onTap={() => engine?.cycleZoom(1)} className="h-9 w-9 text-3xl font-light leading-none">
+            +
+          </TapButton>
+          <div className="relative h-44 w-1.5 rounded-full bg-white/25">
+            <div
+              className="absolute left-1/2 h-5 w-5 -translate-x-1/2 translate-y-1/2 rounded-md border border-white/60 bg-white/70 shadow"
+              style={{ bottom: `${(Math.max(0, hud.zooms.indexOf(hud.zoom)) / Math.max(1, hud.zooms.length - 1)) * 100}%` }}
+            />
+          </div>
+          <TapButton label="zoom out" onTap={() => engine?.cycleZoom(-1)} className="h-9 w-9 text-3xl font-light leading-none">
+            −
+          </TapButton>
+        </div>
+      )}
       {!hud.scoped && !hud.bulletCam && playing && <Crosshair hud={hud} />}
       {!hud.bulletCam && <DamageLayer hud={hud} size={size} />}
 
@@ -226,62 +242,62 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
         <div className="pointer-events-none absolute left-1/2 top-16 -translate-x-1/2 rounded-full bg-sky-400/25 px-3 py-1 text-sm font-black text-sky-200">⚡ رعد — الطلقة مخفية</div>
       )}
 
-      {/* top-left: mission & objectives */}
+      {/* top-left: pause + mission chip with compass, objectives below */}
       {!hud.bulletCam && (
-        <div className="pointer-events-none absolute left-2 top-2 max-w-[48vw] sm:left-3 sm:top-3">
-          <div className={`${glass} rounded-xl px-3 py-2`}>
-            <div className="flex items-center justify-between gap-3">
-              <div className="truncate text-sm font-black text-amber-300">{mission.titleAr}</div>
-              <div className={`text-lg font-black tabular-nums ${hud.timeLeft < 20 ? "animate-pulse text-red-400" : ""}`}>⏱ {fmt(hud.timeLeft)}</div>
+        <div className="absolute left-2 top-2 flex max-w-[52vw] flex-col items-start gap-1.5 sm:left-3 sm:top-3" dir="ltr">
+          <div className="flex items-center gap-1.5">
+            <button aria-label="pause" onPointerDown={(e) => (e.stopPropagation(), onExit())} className={`${frost} flex h-10 w-10 items-center justify-center rounded-lg`}>
+              <Icon.pause />
+            </button>
+            <div className={`${frost} flex h-10 items-center gap-2 rounded-lg pl-2 pr-3`}>
+              <Compass heading={hud.heading} />
+              <div dir="rtl" className="truncate text-[15px] font-bold leading-none">
+                {mission.titleAr.replace(" — ", " - ")}
+              </div>
             </div>
-            <ul className="mt-1 space-y-0.5 text-xs sm:text-sm">
-              {hud.objectives.map((o) => (
-                <li key={o.id} className={`flex items-center justify-between gap-2 ${o.state === "done" ? "text-emerald-300" : o.state === "failed" ? "text-red-400 line-through" : ""}`}>
-                  <span>{o.state === "done" ? "✔" : o.state === "failed" ? "✖" : "◆"} {o.label}</span>
-                  {o.progress && <span className="tabular-nums opacity-80">{o.progress}</span>}
-                </li>
-              ))}
-            </ul>
+            <div className={`${frost} flex h-10 items-center rounded-lg px-2.5 text-[15px] font-black tabular-nums ${hud.timeLeft < 20 ? "animate-pulse text-red-400" : ""}`}>{fmt(hud.timeLeft)}</div>
+          </div>
+          <ul dir="rtl" className="pointer-events-none space-y-0.5 rounded-lg bg-black/25 px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-sm sm:text-xs">
+            {hud.objectives.map((o) => (
+              <li key={o.id} className={`flex items-center justify-between gap-3 ${o.state === "done" ? "text-emerald-300" : o.state === "failed" ? "text-red-400 line-through" : "text-white/90"}`}>
+                <span>
+                  {o.state === "done" ? "✔" : o.state === "failed" ? "✖" : "◇"} {o.label}
+                </span>
+                {o.progress && <span className="tabular-nums opacity-75">{o.progress}</span>}
+              </li>
+            ))}
             {hud.detection > 0.01 && (
-              <div className="mt-1.5">
+              <li className="pt-0.5">
                 <div className="flex justify-between text-[10px] font-bold text-red-300">
                   <span>⚠ الكشف</span>
                   <span>{Math.round(hud.detection * 100)}%</span>
                 </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
+                <div className="h-1 overflow-hidden rounded-full bg-white/15">
                   <div className="h-full bg-red-500" style={{ width: `${hud.detection * 100}%` }} />
                 </div>
-              </div>
+              </li>
             )}
-          </div>
+          </ul>
         </div>
       )}
 
-      {/* top-right: score, fps, quality, exit */}
+      {/* top-right: perf readout (tap = quality), score, sound */}
       {!hud.bulletCam && (
-        <div className="absolute right-2 top-2 flex flex-col items-end gap-1.5 sm:right-3 sm:top-3">
-          <div className={`${glass} rounded-xl px-3 py-1 text-right`}>
-            <div className="text-lg font-black tabular-nums text-amber-300">{hud.score.toLocaleString("fr-FR")}</div>
-            <div className="text-[10px] tabular-nums opacity-80">
-              🎯 {hud.kills} · 💀 {hud.headshots} · 📏 {hud.longest}m {hud.stealth ? "· 👻" : ""}
-            </div>
-          </div>
-          <div className={`${glass} flex items-center gap-1 rounded-xl p-1 text-[10px] font-bold`}>
-            <span className={`px-1 tabular-nums ${hud.fps < 45 ? "text-red-400" : "text-lime-300"}`}>{hud.fps} FPS</span>
-            <span className="px-1 tabular-nums opacity-60">{hud.drawCalls} DC</span>
-            {(["Ultra", "High", "Medium"] as Quality[]).map((q) => (
-              <TapButton key={q} label={q} onTap={() => engine?.setQuality(q)} className={`rounded px-1.5 py-0.5 ${hud.quality === q ? "bg-amber-400 text-black" : "bg-white/10"}`}>
-                {q}
-              </TapButton>
-            ))}
-          </div>
-          <div className="flex gap-1">
-            <TapButton label="mute" onTap={() => onMute(!muted)} className={`${glass} h-9 w-9 rounded-full`}>
-              {muted ? "🔇" : "🔊"}
+        <div className="absolute right-2 top-2 flex flex-col items-end gap-1 sm:right-3 sm:top-3" dir="ltr">
+          <div className="flex items-center gap-1.5">
+            <TapButton
+              label="quality"
+              onTap={() => engine?.setQuality(hud.quality === "Ultra" ? "High" : hud.quality === "High" ? "Medium" : "Ultra")}
+              className="rounded-md px-1.5 py-0.5 text-[13px] font-semibold tabular-nums text-white/75 drop-shadow-[0_1px_2px_black]"
+            >
+              DC: {hud.drawCalls} | <span className={hud.fps < 45 ? "text-red-300" : ""}>{hud.fps} FPS</span> <span className="rounded bg-white/15 px-1.5 text-white">{hud.quality}</span>
             </TapButton>
-            <TapButton label="exit" onTap={onExit} className={`${glass} h-9 w-9 rounded-full`}>
-              ✕
+            <TapButton label="mute" onTap={() => onMute(!muted)} className={`${frost} flex h-8 w-8 items-center justify-center rounded-lg`}>
+              <Icon.sound muted={muted} />
             </TapButton>
+          </div>
+          <div className="text-right text-[11px] font-bold tabular-nums text-white/80 drop-shadow-[0_1px_2px_black]">
+            <span className="text-amber-300">{hud.score.toLocaleString("fr-FR")}</span> · 🎯 {hud.kills} · 💀 {hud.headshots} · {hud.longest}m {hud.stealth ? "· 👻" : ""}
           </div>
         </div>
       )}
@@ -303,87 +319,80 @@ export default function GameHUD({ engine, hud, mission, nickname, city, size, mu
         </div>
       )}
 
-      {/* bottom-left: squad radio, health / ammo, breath & heart */}
+      {/* bottom-left: squad radio, health (assault), breath arc (sniper) */}
       {playing && !hud.bulletCam && (
         <div dir="ltr" className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1.5">
           <RadioPanel radio={radio} teammate={teammate} hud={hud} />
-          <div className="w-40 sm:w-52">
-            <StatusPanel hud={hud} />
-          </div>
-        </div>
-      )}
-      {playing && !hud.bulletCam && hud.weapon === "sniper" && (
-        <div className="pointer-events-none absolute bottom-3 left-[calc(10rem+1.25rem)] w-40 sm:left-[calc(13rem+1.25rem)] sm:w-52">
-          <div className={`${glass} rounded-xl px-3 py-2`}>
-            <div className="flex items-center justify-between text-[11px] font-bold">
-              <span>🫁 النفس</span>
-              <span className={`tabular-nums ${hud.holding ? "text-sky-300" : ""}`}>❤️ {hud.heartRate}</span>
+          {hud.mode === "assault" && (
+            <div className="w-40 sm:w-52">
+              <StatusPanel hud={hud} />
             </div>
-            <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/15">
-              <div className={`h-full ${hud.breath < 0.25 ? "bg-red-500" : "bg-sky-400"}`} style={{ width: `${hud.breath * 100}%` }} />
-            </div>
-            <div className="mt-1 text-[10px] opacity-70">
-              {hud.zoom}x · {VISION_AR[hud.vision]} · {hud.bolting ? "🔄 Bolt…" : "✅ جاهز"}
-            </div>
-          </div>
+          )}
+          {hud.weapon === "sniper" && <BreathArc value={hud.breath} holding={hud.holding} heart={hud.heartRate} />}
         </div>
       )}
 
-      {/* right-thumb controls */}
+      {/* right-thumb controls: round icon buttons */}
       {playing && !hud.bulletCam && (
-        <div className="absolute bottom-3 right-3 flex items-end gap-2">
+        <div className="absolute bottom-3 right-3 flex items-end gap-2.5" dir="ltr">
           {hud.mode === "assault" && (
-            <div className="flex flex-col gap-2">
-              <TapButton
-                label="advance"
-                onTap={() => engine?.advance()}
-                className={`h-14 w-20 rounded-2xl border text-xs font-black ${hud.canAdvance ? "animate-pulse border-emerald-200/70 bg-emerald-600/85" : "border-white/10 bg-black/50 opacity-50"}`}
-              >
-                🏃 تقدّم
-                <span className="block text-[9px] opacity-80">{hud.canAdvance ? "GO" : `${hud.zoneLeft} باقي`}</span>
-              </TapButton>
-              <TapButton label="cover" onTap={() => engine?.toggleCover()} className={`h-16 w-20 rounded-2xl border text-xs font-black ${hud.inCover ? "border-sky-200/60 bg-sky-600/80" : "border-white/10 bg-black/50"}`}>
-                🛡 تخبّى
-                <span className="block text-[9px] opacity-80">COVER</span>
-              </TapButton>
+            <div className="flex flex-col items-center gap-2.5">
+              <RoundButton label="advance" size={54} tone={hud.canAdvance ? "green" : "glass"} onPointerDown={(e) => (e.stopPropagation(), engine?.advance())}>
+                <Icon.run />
+                <span className="text-[9px] font-black">{hud.canAdvance ? "تقدّم" : `${hud.zoneLeft} باقي`}</span>
+              </RoundButton>
+              <RoundButton label="cover" size={54} active={hud.inCover} onPointerDown={(e) => (e.stopPropagation(), engine?.toggleCover())}>
+                <Icon.kneel />
+                <span className="text-[9px] font-black">تخبّى</span>
+              </RoundButton>
             </div>
           )}
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col items-center gap-2.5">
             {hud.weapons.length > 1 && (
-              <TapButton label="switch weapon" onTap={() => engine?.switchWeapon()} className={`${glass} h-12 w-20 rounded-2xl text-xs font-black`}>
-                🔁 {WEAPON_LABEL[hud.weapon].icon}
-                <span className="block text-[9px] opacity-70">{WEAPON_LABEL[hud.weapons[(hud.weapons.indexOf(hud.weapon) + 1) % hud.weapons.length]].fr}</span>
-              </TapButton>
+              <RoundButton label="switch weapon" size={54} onPointerDown={(e) => (e.stopPropagation(), engine?.switchWeapon())}>
+                <Icon.rifle size={28} />
+                <span className="text-[8px] font-black">{WEAPON_LABEL[hud.weapons[(hud.weapons.indexOf(hud.weapon) + 1) % hud.weapons.length]].fr}</span>
+              </RoundButton>
             )}
-            <TapButton label="vision" onTap={() => engine?.cycleVision()} className={`${glass} h-12 w-20 rounded-2xl text-xs font-black ${hud.visions.length < 2 ? "opacity-40" : ""}`}>
-              👁 {VISION_AR[hud.vision]}
-              <span className="block text-[9px] opacity-70">VISION</span>
-            </TapButton>
+            <RoundButton label="vision" size={54} active={hud.vision !== "optical"} onPointerDown={(e) => (e.stopPropagation(), engine?.cycleVision())}>
+              {hud.vision === "night" ? <Icon.moon /> : <Icon.eye />}
+              <span className="text-[9px] font-black">{VISION_AR[hud.vision]}</span>
+            </RoundButton>
             {hud.weapon === "sniper" ? (
-              <HoldButton label="hold breath" onChange={(d) => engine?.holdBreath(d)} className={`h-14 w-20 rounded-2xl border border-sky-200/40 text-xs font-black ${hud.holding ? "bg-sky-500/80" : "bg-sky-700/60"}`}>
-                🫁 كتم النفس
-                <span className="block text-[9px] opacity-80">HOLD · 0.45x</span>
+              <HoldButton label="hold breath" onChange={(d) => engine?.holdBreath(d)} className={`flex h-[58px] w-[58px] flex-col items-center justify-center rounded-full border ${hud.holding ? "border-sky-200/70 bg-sky-500/70" : `${frost}`}`}>
+                <Icon.lungs />
+                <span className="text-[9px] font-black">كتم النفس</span>
               </HoldButton>
             ) : (
-              <TapButton label="reload" onTap={() => engine?.reload()} className={`h-14 w-20 rounded-2xl border border-amber-200/40 text-xs font-black ${hud.reloading ? "bg-amber-500/80" : "bg-amber-700/60"}`}>
-                ⟳ عمّر
-                <span className="block text-[9px] opacity-80">RELOAD</span>
-              </TapButton>
+              <RoundButton label="reload" size={58} tone={hud.reloading ? "amber" : "glass"} onPointerDown={(e) => (e.stopPropagation(), engine?.reload())}>
+                <Icon.reload />
+                <span className="text-[9px] font-black">عمّر</span>
+              </RoundButton>
             )}
           </div>
-          <div className="flex flex-col items-center gap-2">
-            <TapButton label="zoom" onTap={() => engine?.cycleZoom(1)} className={`${glass} h-14 w-20 rounded-2xl text-sm font-black ${hud.weapon !== "sniper" && hud.ads ? "bg-red-600/70" : ""}`}>
-              {hud.weapon === "sniper" ? `🔭 ${hud.zoom}x` : "🎯 ADS"}
-              <span className="block text-[9px] opacity-70">{hud.weapon === "sniper" ? "ZOOM" : `${hud.zoom}x`}</span>
-            </TapButton>
-            <HoldButton
-              label="fire"
-              onChange={(d) => engine?.trigger(d)}
-              className={`h-24 w-24 rounded-full border-4 text-lg font-black shadow-[0_0_30px_rgba(220,38,38,0.6)] ${hud.bolting || hud.reloading ? "border-white/20 bg-red-900/60" : "border-red-200/60 bg-red-600/85"}`}
-            >
-              إطلاق
-              <span className="block text-[10px] tracking-widest">{hud.weapon === "sniper" ? "FIRE" : "AUTO"}</span>
-            </HoldButton>
+          <div className="flex flex-col items-center gap-2.5">
+            <RoundButton label="zoom" size={58} active={hud.weapon !== "sniper" && hud.ads} onPointerDown={(e) => (e.stopPropagation(), engine?.cycleZoom(1))}>
+              {hud.weapon === "sniper" ? <span className="text-xl font-semibold tabular-nums">{hud.zoom}x</span> : <Icon.crosshair />}
+            </RoundButton>
+            <div className="flex items-end gap-2">
+              {hud.ammo && (
+                <div className="mb-1 text-right drop-shadow-[0_1px_3px_black]">
+                  <div className="text-2xl font-semibold leading-none tabular-nums">
+                    <span className={hud.ammo.mag <= Math.ceil(hud.ammo.size * 0.2) ? "text-red-300" : ""}>{hud.reloading ? "⟳" : hud.ammo.mag}</span>
+                    <span className="text-base text-white/70"> / {hud.ammo.reserve}</span>
+                  </div>
+                  <div className="text-[11px] font-semibold text-amber-300/90">{hud.caliber}</div>
+                </div>
+              )}
+              <HoldButton
+                label="fire"
+                onChange={(d) => engine?.trigger(d)}
+                className={`flex h-[92px] w-[92px] flex-col items-center justify-center rounded-full border-2 ${hud.bolting || hud.reloading ? "border-white/25 bg-[#5a1512]/75" : "border-[#ffb0a8]/70 bg-[#c0281f]/80 shadow-[0_0_30px_rgba(220,38,38,0.55)]"}`}
+              >
+                <Icon.bullet size={34} />
+                <span className="text-sm font-black">إطلاق</span>
+              </HoldButton>
+            </div>
           </div>
         </div>
       )}

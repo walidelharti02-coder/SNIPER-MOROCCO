@@ -544,163 +544,6 @@ class TangierPort extends BaseScenario {
   }
 }
 
-// =============================================================== 2. ATLAS
-
-class AtlasPass extends BaseScenario {
-  private trucks: Vehicle[] = [];
-  private stoppedCount = 0;
-
-  constructor(ctx: ScenarioCtx) {
-    super(ctx);
-    const roadZ = (x: number) => -705 + 85 * Math.sin(x / 170);
-    const raw = (x: number, z: number) => {
-      const h0 = 70 * ridged(x * 0.0018 + 3, z * 0.0018) + 35 * fbm2(x * 0.006, z * 0.006, 4);
-      const valley = -190 * Math.exp(-(((z + 380) / 180) ** 2));
-      const far = 0.2 * Math.max(0, -z - 380);
-      const near = 0.12 * Math.max(0, z);
-      return 200 + h0 + valley + far + near;
-    };
-    const roadH = (x: number) => raw(x, roadZ(x));
-    const height = (x: number, z: number) => {
-      const d = Math.abs(z - roadZ(x));
-      const w = 1 - smoothstep(6, 16, d);
-      return w > 0 ? raw(x, z) * (1 - w) + roadH(x) * w : raw(x, z);
-    };
-    ctx.world.height = height;
-    ctx.sniper.set(0, height(0, 0) + 1.6, 0);
-    this.focus.set(0, roadH(0), roadZ(0));
-    this.focusRadius = 260;
-
-    const tex = this.track(groundTexture("#7d7466", ["#6b6357", "#8d8475", "#5c564c", "#9a907f"], 21));
-    const terrain = buildTerrain({
-      size: 2600, segments: ctx.quality.terrainSegments, center: new THREE.Vector2(0, -500), height, map: tex, repeat: 120,
-      color: (_x, _z, h, slope) => {
-        const c = new THREE.Color("#8b8170");
-        if (slope < 0.35) c.lerp(new THREE.Color("#6f7a4a"), 0.45);
-        if (h > 330) c.lerp(new THREE.Color("#e9edf0"), smoothstep(330, 380, h));
-        return c;
-      },
-    });
-    this.disposables.push(terrain.geometry, terrain.material as THREE.Material);
-    this.add(terrain);
-    upgradeTerrain(terrain, "aerial_rocks_02", { tint: "#f2ece0", normalScale: 1.4, repeat: 0.3, keepVertexColors: true });
-
-    // road ribbon
-    const pts: THREE.Vector3[] = [];
-    for (let x = -650; x <= 650; x += 10) pts.push(v3(x, roadH(x) + 0.15, roadZ(x)));
-    const pos: number[] = [];
-    const idx: number[] = [];
-    const ruv: number[] = [];
-    pts.forEach((p, i) => {
-      ruv.push(0, i * 1.1, 1, i * 1.1);
-      const nx = pts[Math.min(i + 1, pts.length - 1)].x - pts[Math.max(0, i - 1)].x;
-      const nz = pts[Math.min(i + 1, pts.length - 1)].z - pts[Math.max(0, i - 1)].z;
-      const l = Math.hypot(nx, nz);
-      const ox = (-nz / l) * 4.5;
-      const oz = (nx / l) * 4.5;
-      pos.push(p.x + ox, p.y, p.z + oz, p.x - ox, p.y, p.z - oz);
-      if (i > 0) {
-        const k = (i - 1) * 2;
-        idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-      }
-    });
-    const rg = this.track(new THREE.BufferGeometry());
-    rg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    rg.setAttribute("uv", new THREE.Float32BufferAttribute(ruv, 2));
-    rg.setIndex(idx);
-    rg.computeVertexNormals();
-    const road = new THREE.Mesh(rg, this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#3b3b3d", roughness: 0.85, side: THREE.DoubleSide }), 0.2)));
-    road.receiveShadow = true;
-    this.add(road);
-    void applyPBR(road.material as THREE.MeshStandardMaterial, "asphalt_02", { tint: "#c9c9c9" });
-
-    // rocks & junipers
-    const clusters = Array.from({ length: 34 }, (_, i) => {
-      const cr = makeRng(500 + i);
-      return { x: (cr() - 0.5) * 1500, z: -150 - cr() * 1000, r: 25 + cr() * 60 };
-    });
-    this.instancedRocks(320, (i, r) => {
-      const c = clusters[i % clusters.length];
-      const a = r() * Math.PI * 2;
-      const d = Math.pow(r(), 0.6) * c.r;
-      const x = c.x + Math.cos(a) * d;
-      const z = c.z + Math.sin(a) * d;
-      if (Math.abs(z - roadZ(x)) < 14) return null;
-      return v3(x, height(x, z), z);
-    }, "#7a7266", [1.2, 6]);
-    const treeGeo = this.track(new THREE.ConeGeometry(2.2, 7, 7).translate(0, 3.5, 0));
-    const treeMat = this.mat(withHeat(new THREE.MeshStandardMaterial({ color: "#2f4a2b", roughness: 0.9, flatShading: true }), 0.2));
-    const trees = new THREE.InstancedMesh(treeGeo, treeMat, 220);
-    const rng = makeRng(77);
-    const m4 = new THREE.Matrix4();
-    let n = 0;
-    for (let i = 0; i < 220; i++) {
-      const c = clusters[(i * 7) % clusters.length];
-      const a = rng() * Math.PI * 2;
-      const dd = Math.pow(rng(), 0.7) * c.r * 1.3;
-      const x = c.x + Math.cos(a) * dd;
-      const z = c.z + Math.sin(a) * dd;
-      if (Math.abs(z - roadZ(x)) < 16 || height(x, z) > 330) continue;
-      const s = 0.7 + rng() * 0.8;
-      m4.makeScale(s, s, s).setPosition(x, height(x, z), z);
-      trees.setMatrixAt(n++, m4);
-    }
-    trees.count = n;
-    trees.castShadow = true;
-    this.add(trees);
-
-    // valley mist banks drifting with the crosswind
-    this.addWisps(v3(0, 0, -420), v3(1300, 40, 520), 55, "#d5dde2", 0.2, 90, v3(3.5, 0, 0.3));
-
-    // wind flags (near the sniper and on the road)
-    const wind = new THREE.Vector3(Math.cos(0), 0, 0).multiplyScalar(9);
-    this.flags([v3(14, height(14, -30), -30), v3(-120, roadH(-120), roadZ(-120) + 9), v3(160, roadH(160), roadZ(160) + 9)], wind, ["#c1272d", "#006233"]);
-
-    // armored convoy
-    const mats = createVehicleMaterials("#4a4f3a", 0.45);
-    Object.values(mats).forEach((m) => this.mat(m));
-    const path = pts.slice(5).map((p) => p.clone().setY(p.y - 0.1));
-    for (let i = 0; i < 3; i++) {
-      const tr = new Vehicle({ kind: "truck", path, speed: 10.5, delay: 6 + i * 3.2, tag: `truck${i}`, engineShots: ctx.loadout.engineShots }, mats);
-      this.trucks.push(tr);
-      this.vehicles.push(tr);
-      this.add(tr.group);
-    }
-    // soldiers riding on the trucks' cargo beds (bonus targets)
-    ctx.guards.add({ pos: v3(0, 0, 0), outfit: 4, tag: "soldier", attach: { vehicle: this.trucks[1], local: v3(0, 3.35, -3), yaw: Math.PI / 2 } });
-  }
-
-  objectives(): ObjectiveView[] {
-    const stopped = this.trucks.filter((t) => t.state === "disabled" || t.state === "destroyed").length;
-    return [{ id: "convoy", label: "وقّف الكاميونات المدرعة", state: stopped >= 3 ? "done" : this.status === "failed" ? "failed" : "active", progress: `${stopped}/3` }];
-  }
-
-  update(dt: number, t: number) {
-    // trucks behind a stopped vehicle get blocked on the narrow road
-    for (let i = 1; i < this.trucks.length; i++) {
-      const me = this.trucks[i];
-      for (let j = 0; j < i; j++) {
-        const ahead = this.trucks[j];
-        if ((ahead.state === "disabled" || ahead.state === "destroyed") && ahead.s - me.s < 16 && ahead.s > me.s) me.speed = Math.min(me.speed, Math.max(0, (ahead.s - me.s - 12) * 0.8));
-      }
-    }
-    this.tick(dt, t);
-    this.stoppedCount = this.trucks.filter((x) => x.state === "disabled" || x.state === "destroyed").length;
-    if (this.trucks.some((x) => x.state === "arrived")) this.fail("كاميون فلت من الممر");
-    if (this.stoppedCount === 3 && this.status === "running") this.status = "success";
-  }
-
-  wouldFinish(hit: HitInfo) {
-    if (this.stoppedCount !== 2) return false;
-    if (hit.kind === "vehicle-tire") return true;
-    if (hit.kind === "vehicle-engine") {
-      const v = hit.ref as Vehicle;
-      return v.engineHits + 1 >= v.engineShots;
-    }
-    return false;
-  }
-}
-
 // =============================================================== 3. MERZOUGA
 
 class MerzougaKasbah extends BaseScenario {
@@ -1277,14 +1120,12 @@ class ToubkalBlackout extends BaseScenario {
   }
 }
 
-export function createScenario(id: Exclude<MissionId, "fes">, ctx: ScenarioCtx): Scenario {
+export function createScenario(id: Exclude<MissionId, "fes" | "atlas">, ctx: ScenarioCtx): Scenario {
   switch (id) {
     case "tangier":
       return new TangierPort(ctx);
     case "tangier_raid":
       return new TangierPort(ctx, true);
-    case "atlas":
-      return new AtlasPass(ctx);
     case "merzouga":
       return new MerzougaKasbah(ctx);
     case "casablanca":

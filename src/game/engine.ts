@@ -9,7 +9,7 @@ import type { TacticalAudio } from "./audio/tacticalAudio";
 import { boreDirection, Projectile, solveHoldover, type Holdover } from "./ballistics";
 import { BULLET_CAM_SCALE, BulletCam } from "./effects/bulletCam";
 import { FX } from "./effects/fx";
-import { applyGrade, GRADES, PostFX } from "./graphics/postfx";
+import { applyGrade, ATMOS, GRADES, PostFX } from "./graphics/postfx";
 import { loadHDRI, setMaxAnisotropy } from "./graphics/assetLibrary";
 import { createSky, type SkyRig } from "./graphics/sky";
 import { flashSprite, radialSprite } from "./graphics/textures";
@@ -73,6 +73,9 @@ export interface HudState {
   weapon: WeaponClass;
   weapons: WeaponClass[];
   ammo: { mag: number; reserve: number; size: number } | null;
+  caliber: string;
+  /** compass heading of the view, degrees (0 = north / -Z) */
+  heading: number;
   reloading: boolean;
   ads: boolean;
   health: number;
@@ -239,6 +242,7 @@ export class AtlasHawkEngine {
   private weapon: WeaponClass;
   private gunViews: Partial<Record<GunDef["cls"], GunView>> = {};
   private ammo: Record<GunDef["cls"], { mag: number; reserve: number }>;
+  private sniperAmmo = { mag: 5, reserve: 20 };
   private shotMeta = new WeakMap<Projectile, GunDef>();
   private triggerDown = false;
   private ads = false;
@@ -278,6 +282,7 @@ export class AtlasHawkEngine {
     this.weapons = this.def.weapons ?? ["sniper"];
     this.weapon = this.weapons[0];
     this.ammo = { ar: { mag: GUNS.ar.mag, reserve: GUNS.ar.reserve }, smg: { mag: GUNS.smg.mag, reserve: GUNS.smg.reserve } };
+    this.sniperAmmo = { mag: this.loadout.rifle.mag, reserve: this.loadout.rifle.mag * 4 };
     const q = QUALITY[opts.quality];
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -328,8 +333,9 @@ export class AtlasHawkEngine {
     this.flashTex = flashSprite();
     this.rifle = new RifleView(this.loadout.rifle.id, this.sky.envTexture, this.flashTex);
     this.scene.add(this.tracers.lines);
-    this.post = new PostFX(this.renderer, this.scene, this.camera, this.rifle.scene, this.rifle.camera, { samples: q.msaa, bloom: q.bloom });
+    this.post = new PostFX(this.renderer, this.scene, this.camera, this.rifle.scene, this.rifle.camera, { samples: q.msaa, bloom: q.bloom, ao: q.ao, fogSteps: q.fogSteps });
     this.post.bloomStrength = BLOOM[this.def.id];
+    this.syncAtmos();
     applyGrade(this.post.material, GRADES[this.def.id]);
     (this.post.material.uniforms.uSunColor.value as THREE.Color).set(this.def.sky.sun);
     setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
@@ -371,7 +377,14 @@ export class AtlasHawkEngine {
       if (m > 4) hz.multiplyScalar(4 / m);
       fog.color.lerp(hz, look.fogBlend);
       if (day) (this.post.material.uniforms.uSunColor.value as THREE.Color).set(this.def.sky.sun);
+      this.syncAtmos();
     });
+  }
+
+  /** height fog / fog banks follow the mission's haze colour and the real sun */
+  private syncAtmos() {
+    const fog = this.scene.fog as THREE.FogExp2;
+    this.post.setAtmos(ATMOS[this.def.id], fog.color, this.sky.sunDir, new THREE.Color(this.def.sky.sun));
   }
 
   /** start pointing at the target area */
@@ -484,7 +497,7 @@ export class AtlasHawkEngine {
     this.quality = q;
     const p = QUALITY[q];
     this.sky.setShadowQuality(p.shadowMap, p.shadows);
-    this.post.setEffects({ samples: p.msaa, bloom: p.bloom });
+    this.post.setEffects({ samples: p.msaa, bloom: p.bloom, ao: p.ao, fogSteps: p.fogSteps });
     this.pixelScale = 1;
     this.resize(this.width, this.height);
   }
@@ -538,7 +551,19 @@ export class AtlasHawkEngine {
     else if (down) this.fireGun();
   }
 
+  private reloadSniper() {
+    const a = this.sniperAmmo;
+    if (this.reloadT > 0 || a.mag >= this.loadout.rifle.mag || a.reserve <= 0) return;
+    this.reloadT = 2.6;
+    this.audio.reload(2.6);
+    this.showToast("🔄 شارجور جديد");
+  }
+
   reload() {
+    if (this.weapon === "sniper") {
+      this.reloadSniper();
+      return;
+    }
     const g = this.gunDef();
     if (!g || this.reloadT > 0) return;
     const a = this.ammo[g.cls];
@@ -867,7 +892,13 @@ export class AtlasHawkEngine {
       this.fireGun();
       return;
     }
-    if (this.phase !== "playing" || this.bulletCam.active || this.cooldown > 0 || this.move) return;
+    if (this.phase !== "playing" || this.bulletCam.active || this.cooldown > 0 || this.move || this.reloadT > 0) return;
+    if (this.sniperAmmo.mag <= 0) {
+      if (this.sniperAmmo.reserve > 0) this.reloadSniper();
+      else this.audio.dryFire();
+      return;
+    }
+    this.sniperAmmo.mag--;
     this.crouched = false;
     this.sinceShot = 0;
     const r = this.loadout.rifle;
@@ -1158,14 +1189,15 @@ export class AtlasHawkEngine {
       if (this.triggerDown && gunDef) this.fireGun();
       if (this.reloadT > 0) {
         this.reloadT -= realDt;
-        if (this.reloadT <= 0 && gunDef) {
-          const a = this.ammo[gunDef.cls];
-          const take = Math.min(gunDef.mag - a.mag, a.reserve);
+        if (this.reloadT <= 0) {
+          const size = gunDef ? gunDef.mag : this.loadout.rifle.mag;
+          const a = gunDef ? this.ammo[gunDef.cls] : this.sniperAmmo;
+          const take = Math.min(size - a.mag, a.reserve);
           a.mag += take;
           a.reserve -= take;
           this.reloadT = 0;
         }
-      }
+      } else if (!gunDef && this.sniperAmmo.mag === 0 && this.sniperAmmo.reserve > 0 && this.cooldown <= 0) this.reloadSniper();
       this.sinceShot += realDt;
       if (this.sinceShot > 0.12 && this.recoilAcc > 0) {
         const rec = this.recoilAcc * Math.min(1, realDt * 7);
@@ -1275,6 +1307,7 @@ export class AtlasHawkEngine {
     u.uRain.value = this.def.weather === "rain" || this.def.weather === "storm" ? 1 : 0;
     u.uShimmer.value = this.def.env === "desert" && this.vision === "optical" ? 1 : 0;
     u.uSpeed.value = this.bulletCam.active ? 1 : 0;
+    u.uDamage.value = this.mode === "assault" ? Math.max(0, 1 - this.health / 45) * 0.8 : 0;
     // lightning briefly floods wet roofs & puddles with specular sky light
     this.scene.environmentIntensity = this.baseEnvIntensity * (1 + this.scenario.flash * 5);
     u.uFlash.value = this.scenario.flash;
@@ -1374,7 +1407,7 @@ export class AtlasHawkEngine {
 
   private combatHud() {
     const g = this.gunDef();
-    const a = g ? this.ammo[g.cls] : null;
+    const a = g ? this.ammo[g.cls] : this.sniperAmmo;
     const ps = this.def.positions;
     const marks: HudState["marks"] = [];
     if (this.realTime < this.markUntil) {
@@ -1390,7 +1423,9 @@ export class AtlasHawkEngine {
       mode: this.mode,
       weapon: this.weapon,
       weapons: this.weapons,
-      ammo: a && g ? { mag: a.mag, reserve: a.reserve, size: g.mag } : null,
+      ammo: { mag: a.mag, reserve: a.reserve, size: g ? g.mag : this.loadout.rifle.mag },
+      caliber: g ? (g.cls === "ar" ? "5.56mm" : "9mm") : this.loadout.rifle.caliber,
+      heading: Math.round(((((-this.yaw * 180) / Math.PI) % 360) + 360) % 360),
       reloading: this.reloadT > 0,
       ads: this.ads,
       health: Math.round(this.health),

@@ -57,7 +57,7 @@ export class WeatherSystem {
   constructor(kind: WeatherKind, wind: THREE.Vector3, density: number) {
     if (kind === "rain" || kind === "storm") this.addLines(Math.floor(3200 * density), new THREE.Vector3(wind.x * 0.6, -22, wind.z * 0.6), new THREE.Vector3(40, 26, 40), 0.7, "#a9b9d6", 0.26, 6);
     if (kind === "wind") {
-      this.addLines(Math.floor(700 * density), wind.clone().multiplyScalar(3.2), new THREE.Vector3(260, 60, 260), 7, "#f4f7fa", 0.16, 140);
+      this.addLines(Math.floor(160 * density), wind.clone().multiplyScalar(3.2), new THREE.Vector3(260, 60, 260), 7, "#f4f7fa", 0.07, 140);
       this.addPoints(Math.floor(1500 * density), wind.clone().multiplyScalar(1.6), new THREE.Vector3(200, 50, 200), 0.6, "#e8eef2", 0.25, 110);
     }
     if (kind === "sandstorm") {

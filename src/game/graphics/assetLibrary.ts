@@ -16,7 +16,44 @@ export type PbrName =
   | "asphalt_02"
   | "brushed_concrete"
   | "corrugated_iron_02"
-  | "patterned_clay_plaster";
+  | "patterned_clay_plaster"
+  // cinema pass (2K on Ultra)
+  | "rocks_ground_02"
+  | "dry_riverbed_rock"
+  | "rocky_trail"
+  | "cliff_side"
+  | "gravel_road"
+  | "container_side"
+  | "worn_asphalt"
+  | "white_stucco"
+  | "worn_cracked_plaster"
+  | "palm_tree_bark"
+  | "sand_02"
+  | "cobblestone_floor_08"
+  | "rusty_metal_02";
+
+/** sets that also ship diff_2k / nor_2k */
+const HI_RES = new Set<PbrName>([
+  "rocks_ground_02",
+  "dry_riverbed_rock",
+  "rocky_trail",
+  "cliff_side",
+  "gravel_road",
+  "container_side",
+  "worn_asphalt",
+  "white_stucco",
+  "worn_cracked_plaster",
+  "palm_tree_bark",
+  "sand_02",
+  "cobblestone_floor_08",
+  "rusty_metal_02",
+]);
+let texTier: "1k" | "2k" = "1k";
+/** Ultra streams the 2K photographic maps; High / Medium use 1K */
+export function setTextureTier(t: "1k" | "2k") {
+  if (t !== texTier) cache.clear();
+  texTier = t;
+}
 
 export interface HdriResult {
   texture: THREE.DataTexture;
@@ -94,7 +131,8 @@ function loadSet(name: PbrName): Promise<PbrTextures | null> {
   let p = cache.get(name);
   if (!p) {
     const base = `/assets/textures/${name}`;
-    p = Promise.all([loader.loadAsync(`${base}/diff.jpg`), loader.loadAsync(`${base}/nor.jpg`), loader.loadAsync(`${base}/rough.jpg`)])
+    const hi = texTier === "2k" && HI_RES.has(name) ? "_2k" : "";
+    p = Promise.all([loader.loadAsync(`${base}/diff${hi}.jpg`), loader.loadAsync(`${base}/nor${hi}.jpg`), loader.loadAsync(`${base}/rough.jpg`)])
       .then(([map, normalMap, roughnessMap]) => {
         map.colorSpace = THREE.SRGBColorSpace;
         for (const t of [map, normalMap, roughnessMap]) {
@@ -161,7 +199,7 @@ export function disposePbrCache() {
 // ---------------------------------------------------------------- CC0 props
 
 
-export type PropName = "barrel_03" | "wooden_military_crate" | "concrete_road_barrier" | "namaqualand_boulder_02" | "portable_searchlight";
+export type PropName = "barrel_03" | "wooden_military_crate" | "concrete_road_barrier" | "namaqualand_boulder_02" | "portable_searchlight" | "rock_face_01" | "boulder_01" | "shrub_04";
 
 export interface Prop {
   geometry: THREE.BufferGeometry;
@@ -197,7 +235,10 @@ export function loadProp(name: PropName): Promise<Prop | null> {
         for (const t of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) if (t) t.anisotropy = maxAniso;
         return { geometry, material: mat };
       })
-      .catch(() => null);
+      .catch((e) => {
+        console.warn("prop load failed", name, e);
+        return null;
+      });
     props.set(name, p);
   }
   return p;
@@ -241,7 +282,7 @@ export function upgradeInstanced(
 
 const MISSION_TEXTURES: Record<MissionId, PbrName[]> = {
   tangier: ["brushed_concrete", "corrugated_iron_02"],
-  atlas: ["aerial_rocks_02", "asphalt_02"],
+  atlas: ["rocks_ground_02", "dry_riverbed_rock", "gravel_road", "cliff_side"],
   merzouga: ["aerial_sand", "patterned_clay_plaster"],
   casablanca: ["asphalt_02", "brushed_concrete"],
   toubkal: ["snow_02", "aerial_rocks_02", "brushed_concrete"],
@@ -251,7 +292,7 @@ const MISSION_TEXTURES: Record<MissionId, PbrName[]> = {
 
 const MISSION_PROPS: Record<MissionId, PropName[]> = {
   tangier: ["barrel_03", "wooden_military_crate", "concrete_road_barrier"],
-  atlas: ["namaqualand_boulder_02"],
+  atlas: ["namaqualand_boulder_02", "rock_face_01", "boulder_01", "shrub_04"],
   merzouga: ["barrel_03", "namaqualand_boulder_02"],
   casablanca: ["concrete_road_barrier"],
   toubkal: ["barrel_03", "wooden_military_crate", "concrete_road_barrier", "namaqualand_boulder_02", "portable_searchlight"],
@@ -265,28 +306,24 @@ function propFiles(name: PropName): string[] {
 }
 
 /** every file one mission needs — downloaded on demand, never at menu load */
-export function missionManifest(id: MissionId, res: "1k" | "2k"): string[] {
+export function missionManifest(id: MissionId, res: "1k" | "2k", hiTex = false): string[] {
   const urls = [hdriUrl(id, res)];
-  for (const t of MISSION_TEXTURES[id]) urls.push(`/assets/textures/${t}/diff.jpg`, `/assets/textures/${t}/nor.jpg`, `/assets/textures/${t}/rough.jpg`);
+  for (const t of MISSION_TEXTURES[id]) {
+    const hi = hiTex && HI_RES.has(t) ? "_2k" : "";
+    urls.push(`/assets/textures/${t}/diff${hi}.jpg`, `/assets/textures/${t}/nor${hi}.jpg`, `/assets/textures/${t}/rough.jpg`);
+  }
   for (const p of MISSION_PROPS[id]) urls.push(...propFiles(p));
-  urls.push(...RIFLE_FILES);
   if (id === "tangier" || id === "tangier_raid") urls.push("/assets/water/waternormals.jpg");
   return urls;
 }
 
-export const RIFLE_DIR = "/assets/models/bolt_action_rifle_7_62";
-const RIFLE_FILES = [
-  `${RIFLE_DIR}/bolt_action_rifle_7_62.gltf`,
-  `${RIFLE_DIR}/bolt_action_rifle_7_62.bin`,
-  ...["", "_accesories"].flatMap((p) => ["diff", "nor_gl", "arm"].map((k) => `${RIFLE_DIR}/textures/bolt_action_rifle_7_62${p}_${k}_1k.jpg`)),
-];
 
 /**
  * Warm the HTTP cache for a mission while the player reads the briefing.
  * Streams each file to report byte-accurate progress (0…1). Never throws.
  */
-export async function prefetchMission(id: MissionId, res: "1k" | "2k", onProgress: (p: number) => void, signal?: AbortSignal): Promise<void> {
-  const urls = missionManifest(id, res);
+export async function prefetchMission(id: MissionId, res: "1k" | "2k", onProgress: (p: number) => void, signal?: AbortSignal, hiTex = false): Promise<void> {
+  const urls = missionManifest(id, res, hiTex);
   const sizes = new Map<string, number>();
   const loaded = new Map<string, number>();
   const report = () => {

@@ -85,7 +85,7 @@ export default function Home() {
     const ctrl = new AbortController();
     setPrefetch(0);
     void import("@/game/graphics/assetLibrary").then(({ prefetchMission }) =>
-      prefetchMission(briefing.id, quality === "Medium" ? "1k" : "2k", setPrefetch, ctrl.signal),
+      prefetchMission(briefing.id, quality === "Medium" ? "1k" : "2k", setPrefetch, ctrl.signal, quality === "Ultra"),
     );
     return () => ctrl.abort();
   }, [briefing, quality]);

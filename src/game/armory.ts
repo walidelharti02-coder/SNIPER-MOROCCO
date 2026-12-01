@@ -21,6 +21,9 @@ export interface RifleDef {
   visions: VisionMode[] | "all";
   color: string;
   desc: string;
+  /** rounds per magazine + calibre shown on the HUD */
+  mag: number;
+  caliber: string;
 }
 
 export const RIFLES: Record<RifleId, RifleDef> = {
@@ -38,6 +41,8 @@ export const RIFLES: Record<RifleId, RifleDef> = {
     visions: [],
     color: "#3d4a2f",
     desc: "دقة متوازنة · Précision équilibrée",
+    mag: 5,
+    caliber: "7.62mm",
   },
   ghost: {
     id: "ghost",
@@ -53,6 +58,8 @@ export const RIFLES: Record<RifleId, RifleDef> = {
     visions: [],
     color: "#1c1f24",
     desc: "طلقة صامتة · Tir silencieux, rapide",
+    mag: 10,
+    caliber: "6.5mm",
   },
   sahara: {
     id: "sahara",
@@ -68,6 +75,8 @@ export const RIFLES: Record<RifleId, RifleDef> = {
     visions: "all",
     color: "#b89a6a",
     desc: "كتهرس المحركات · Thermique + Vision nocturne",
+    mag: 10,
+    caliber: ".50 BMG",
   },
 };
 

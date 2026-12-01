@@ -163,6 +163,38 @@ export class MergeBuilder {
     }
   }
 
+  /** merge every part into one geometry with vertex colour + packed PBR (vehicles) */
+  buildUber(looks: Record<string, { color: THREE.Color; rough: number; metal: number; emissive: number; heat: number }>): THREE.BufferGeometry | null {
+    const all: THREE.BufferGeometry[] = [];
+    this.parts.forEach((list, key) => {
+      const l = looks[key];
+      if (!l) return;
+      for (const g of list) {
+        const n = g.attributes.position.count;
+        const col = new Float32Array(n * 3);
+        const pbr = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) {
+          col[i * 3] = l.color.r;
+          col[i * 3 + 1] = l.color.g;
+          col[i * 3 + 2] = l.color.b;
+          pbr[i * 4] = l.rough;
+          pbr[i * 4 + 1] = l.metal;
+          pbr[i * 4 + 2] = l.emissive;
+          pbr[i * 4 + 3] = l.heat;
+        }
+        g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+        g.setAttribute("aPBR", new THREE.BufferAttribute(pbr, 4));
+        if (!g.attributes.normal) g.computeVertexNormals();
+        all.push(g);
+      }
+    });
+    const merged = all.length ? mergeGeometries(all, false) : null;
+    all.forEach((g) => g.dispose());
+    this.parts.clear();
+    merged?.computeBoundingSphere();
+    return merged;
+  }
+
   build(materials: Record<string, THREE.Material>, opts: { cast?: boolean; receive?: boolean } = {}): THREE.Mesh[] {
     const out: THREE.Mesh[] = [];
     this.parts.forEach((list, key) => {

@@ -1,4 +1,4 @@
-// AAA first-person rifle. Default: Poly Haven's photoscanned CC0
+// AAA first-person rifle (modern procedural models, see sniperModels.ts)
 // "bolt_action_rifle_7_62" (real diffuse / normal / ARM maps) upgraded to
 // clearcoated physical PBR, curved transmissive scope glass (ior 1.5),
 // sculpted gloved hands, idle micro-sway, recoil kick, an animated
@@ -11,10 +11,8 @@
 import * as THREE from "three";
 import type { RifleId } from "../types";
 import { withHeat } from "../graphics/vision";
-import { MergeBuilder } from "../world/structures";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { RIFLE_DIR } from "../graphics/assetLibrary";
+import { buildSniper } from "./sniperModels";
 
 interface Shell {
   mesh: THREE.Mesh;
@@ -28,7 +26,7 @@ export class RifleView {
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
   private root = new THREE.Group();
   private gun = new THREE.Group();
-  private bolt = new THREE.Group();
+  private bolt: THREE.Group;
   private flash: THREE.Sprite;
   private flashLight: THREE.PointLight;
   private shells: Shell[] = [];
@@ -52,76 +50,18 @@ export class RifleView {
     this.scene.add(key);
     this.scene.add(this.camera);
 
-    const polymerColor = id === "m24" ? "#3d4a2f" : id === "ghost" ? "#1d2024" : "#b89a6a";
-    const metal = withHeat(new THREE.MeshPhysicalMaterial({ color: "#2b2d30", metalness: 0.92, roughness: 0.32, clearcoat: 0.3 }), 0.28);
-    const polymer = withHeat(new THREE.MeshStandardMaterial({ color: polymerColor, roughness: 0.82, metalness: 0.05 }), 0.22);
-    const glass = withHeat(new THREE.MeshPhysicalMaterial({ color: "#0c1a24", metalness: 0.2, roughness: 0.02, clearcoat: 1, iridescence: 0.6 }), 0.1);
-    const accent = withHeat(new THREE.MeshPhysicalMaterial({ color: id === "sahara" ? "#8a6a3a" : "#3a3f45", metalness: 1, roughness: 0.25 }), 0.3);
-    this.mats.push(metal, polymer, glass, accent);
-    const mats = { metal, polymer, glass, accent };
-
-    const heavy = id === "sahara";
-    const len = heavy ? 1.0 : 0.82;
-    const r = heavy ? 0.018 : 0.012;
-    const mb = new MergeBuilder();
-    // barrel (+ fluting rings), receiver, rail
-    mb.cylinder("metal", r, r * 1.25, len, 0, 0, -len / 2 - 0.12, 16, false, Math.PI / 2);
-    for (let k = 0; k < 6; k++) mb.cylinder("accent", r * 1.3, r * 1.3, 0.008, 0, 0, -0.2 - k * 0.07, 12, false, Math.PI / 2);
-    mb.box("metal", 0.055, 0.06, 0.32, 0, 0.005, 0.02, 0, false, 0.2);
-    mb.box("accent", 0.03, 0.012, 0.36, 0, 0.042, 0.0, 0, false, 0.2);
-    // muzzle device
-    if (id === "ghost") {
-      mb.cylinder("polymer", 0.024, 0.024, 0.26, 0, 0, -len - 0.24, 18, false, Math.PI / 2);
-      this.muzzleZ = -len - 0.38;
-    } else if (heavy) {
-      mb.box("metal", 0.06, 0.04, 0.1, 0, 0, -len - 0.16, 0, false, 0.1);
-      this.muzzleZ = -len - 0.22;
-    } else {
-      mb.cylinder("metal", 0.016, 0.016, 0.06, 0, 0, -len - 0.14, 12, false, Math.PI / 2);
-      this.muzzleZ = -len - 0.18;
-    }
-    // stock / chassis
-    const stock = new THREE.Shape();
-    stock.moveTo(0.18, -0.02);
-    stock.lineTo(0.5, -0.03);
-    stock.lineTo(0.56, -0.15);
-    stock.lineTo(0.48, -0.17);
-    stock.quadraticCurveTo(0.34, -0.09, 0.2, -0.1);
-    stock.lineTo(0.12, -0.12);
-    stock.lineTo(0.08, -0.04);
-    stock.lineTo(-0.42, -0.035);
-    stock.lineTo(-0.42, 0.0);
-    stock.lineTo(0.18, 0.0);
-    const sg = new THREE.ExtrudeGeometry(stock, { depth: 0.05, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 2 });
-    sg.translate(0, 0, -0.025).rotateY(-Math.PI / 2);
-    mb.add("polymer", sg);
-    mb.box("polymer", 0.03, 0.09, 0.04, 0, -0.1, 0.1, 0, false, 0.1); // grip
-    mb.box("metal", 0.04, 0.07, 0.07, 0, -0.07, -0.06, 0, false, 0.1); // magazine
-    mb.box("accent", 0.008, 0.025, 0.04, 0, -0.045, 0.03, 0, false, 0.1); // trigger guard
-    // bipod
-    for (const s of [-1, 1]) mb.cylinder("metal", 0.006, 0.006, 0.2, s * 0.03, -0.1, -0.46, 8, false, 0.25 * s, 0.35 * s);
-    // scope: tube, bells, turrets, mounts
-    const sy = 0.095;
-    mb.cylinder("metal", 0.017, 0.017, 0.34, 0, sy, -0.04, 18, false, Math.PI / 2);
-    mb.cylinder("metal", 0.032, 0.02, 0.1, 0, sy, -0.25, 18, false, Math.PI / 2);
-    mb.cylinder("metal", 0.02, 0.026, 0.07, 0, sy, 0.16, 18, false, Math.PI / 2);
-    mb.cylinder("accent", 0.012, 0.012, 0.035, 0, sy + 0.028, -0.03, 12, false);
-    mb.cylinder("accent", 0.012, 0.012, 0.035, 0.028, sy, -0.03, 12, false, 0, Math.PI / 2);
-    for (const z of [-0.12, 0.06]) mb.box("metal", 0.028, 0.05, 0.02, 0, 0.065, z, 0, false, 0.1);
-    mb.cylinder("glass", 0.029, 0.029, 0.004, 0, sy, -0.302, 18, false, Math.PI / 2);
-    mb.cylinder("glass", 0.023, 0.023, 0.004, 0, sy, 0.197, 18, false, Math.PI / 2);
-    this.meshes = mb.build(mats, { cast: false, receive: false });
-    this.meshes.forEach((m) => this.gun.add(m));
-
-    // bolt handle (animated)
-    const handleGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.07, 8).rotateZ(Math.PI / 2).translate(0.035, 0, 0);
-    const knobGeo = new THREE.SphereGeometry(0.013, 12, 8).translate(0.072, 0, 0);
-    this.geos.push(handleGeo, knobGeo);
-    const boltGeo = mergeGeometries([handleGeo.toNonIndexed(), knobGeo.toNonIndexed()]) ?? handleGeo;
-    this.geos.push(boltGeo);
-    this.bolt.add(new THREE.Mesh(boltGeo, accent));
-    this.bolt.position.set(0.02, 0.02, 0.1);
+    // detailed modern rifle (merged per material) + animated bolt / charging handle
+    const model = buildSniper(id);
+    model.meshes.forEach((m) => this.gun.add(m));
+    this.mats.push(...model.materials);
+    this.meshes = model.meshes;
+    this.muzzleZ = model.muzzleZ;
+    this.lensPos.copy(model.lens);
+    this.bolt = model.bolt;
+    this.boltZ0 = model.bolt.position.z;
+    this.semiAuto = id === "sahara";
     this.gun.add(this.bolt);
+    const heavy = id === "sahara";
 
     // muzzle flash
     const flashMat = new THREE.SpriteMaterial({ map: flashTex, color: "#ffffff", blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
@@ -148,142 +88,19 @@ export class RifleView {
     }
 
     this.root.add(this.gun);
-    this.root.position.set(0.17, -0.19, -0.42);
-    this.root.rotation.y = 0.04;
+    // concept framing: rifle enters bottom-right, muzzle toward the centre, slight cant
+    this.root.position.set(0.2, -0.165, -0.56);
+    this.root.rotation.set(0.035, 0.11, -0.05);
     this.camera.add(this.root);
 
     this.buildHands();
     this.buildSmokeAndGlint(flashTex);
-    this.loadPhotoscannedRifle(id, brass);
+    this.glint.position.copy(this.lensPos).add(new THREE.Vector3(0, 0, -0.003));
   }
 
-  // ------------------------------------------------ photoscanned CC0 rifle
-  private photo: THREE.Group | null = null;
-  private photoBolts: { node: THREE.Object3D; pos: THREE.Vector3; rot: THREE.Euler }[] = [];
-  private customLoaded = false;
-
-  private loadPhotoscannedRifle(id: RifleId, brass: THREE.MeshPhysicalMaterial) {
-    new GLTFLoader()
-      .loadAsync(`${RIFLE_DIR}/bolt_action_rifle_7_62.gltf`)
-      .then((g) => {
-        if (this.customLoaded) return;
-        const model = g.scene;
-        const glassMat = withHeat(
-          new THREE.MeshPhysicalMaterial({ color: "#a9c8d8", metalness: 0, roughness: 0.02, transmission: 1, thickness: 0.012, ior: 1.5, clearcoat: 1, clearcoatRoughness: 0.02, attenuationColor: new THREE.Color("#5f8fa8"), attenuationDistance: 0.05, iridescence: 0.35, envMapIntensity: 1.6 }),
-          0.1,
-        );
-        this.mats.push(glassMat);
-        const upgraded = new Map<THREE.Material, THREE.Material>();
-        model.traverse((n) => {
-          if (!(n instanceof THREE.Mesh)) return;
-          const src = n.material as THREE.MeshStandardMaterial;
-          if (/glass/i.test(src.name)) {
-            n.material = glassMat;
-            return;
-          }
-          let m = upgraded.get(src);
-          if (!m) {
-            // photographic maps + clearcoat (oiled wood / blued steel sheen)
-            const phys = new THREE.MeshPhysicalMaterial({
-              map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, aoMap: src.aoMap,
-              color: id === "sahara" ? new THREE.Color("#d8bf96") : id === "ghost" ? new THREE.Color("#7c8088") : new THREE.Color("#ffffff"),
-              metalness: 1, roughness: 1, clearcoat: 0.35, clearcoatRoughness: 0.25, envMapIntensity: 1.25,
-            });
-            phys.normalScale.set(1.2, 1.2);
-            m = withHeat(phys, 0.25);
-            upgraded.set(src, m);
-            this.mats.push(m);
-          }
-          n.material = m;
-          n.castShadow = false;
-          if (/bullet/i.test(n.name)) {
-            // use the real cartridge for ejected brass
-            const geo = n.geometry.clone();
-            geo.computeBoundingBox();
-            const c = geo.boundingBox!.getCenter(new THREE.Vector3());
-            geo.translate(-c.x, -c.y, -c.z).rotateY(Math.PI / 2);
-            this.geos.push(geo);
-            this.shells.forEach((sh) => (sh.mesh.geometry = geo));
-            n.visible = false;
-          }
-        });
-        // merge every static part per material (draw-call budget); bolts stay animated
-        const boltNames = /bolt_a|bolt_b/;
-        model.updateMatrixWorld(true);
-        const inv = new THREE.Matrix4().copy(model.matrixWorld).invert();
-        const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
-        const victims: THREE.Mesh[] = [];
-        model.traverse((n) => {
-          if (!(n instanceof THREE.Mesh) || !n.visible) return;
-          let p: THREE.Object3D | null = n;
-          while (p && p !== model) {
-            if (boltNames.test(p.name)) return;
-            p = p.parent;
-          }
-          const geo = (n.geometry.index ? n.geometry.toNonIndexed() : n.geometry.clone()).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, n.matrixWorld));
-          for (const k of Object.keys(geo.attributes)) if (!["position", "normal", "uv"].includes(k)) geo.deleteAttribute(k);
-          const list = byMat.get(n.material as THREE.Material) ?? [];
-          list.push(geo);
-          byMat.set(n.material as THREE.Material, list);
-          victims.push(n);
-        });
-        victims.forEach((v) => v.removeFromParent());
-        byMat.forEach((list, mat) => {
-          const merged = mergeGeometries(list, false);
-          list.forEach((g) => g.dispose());
-          if (!merged) return;
-          merged.setAttribute("uv1", merged.attributes.uv);
-          model.add(new THREE.Mesh(merged, mat));
-        });
-        for (const name of ["bolt_action_rifle_7_62_bolt_a", "bolt_action_rifle_7_62_bolt_b"]) {
-          const node = model.getObjectByName(name);
-          if (node) this.photoBolts.push({ node, pos: node.position.clone(), rot: node.rotation.clone() });
-        }
-        // barrel +X → -Z, stock end at the shooter's cheek
-        const holder = new THREE.Group();
-        holder.add(model);
-        model.rotation.y = Math.PI / 2;
-        model.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(model);
-        const c = box.getCenter(new THREE.Vector3());
-        model.position.set(-c.x, -c.y + 0.02, -box.max.z + 0.4);
-        holder.updateMatrixWorld(true);
-        const box2 = new THREE.Box3().setFromObject(holder);
-        if (id === "ghost" || id === "sahara") {
-          const extra = new MergeBuilder();
-          if (id === "ghost") extra.cylinder("can", 0.022, 0.022, 0.24, 0, 0.004, box2.min.z - 0.11, 18, false, Math.PI / 2);
-          else {
-            extra.box("can", 0.05, 0.034, 0.1, 0, 0.004, box2.min.z - 0.04, 0, false, 0.1);
-            for (const k of [-1, 1]) extra.box("can", 0.006, 0.02, 0.07, k * 0.026, 0.004, box2.min.z - 0.04, 0, false, 0.05);
-          }
-          const can = withHeat(new THREE.MeshPhysicalMaterial({ color: "#1b1c1f", metalness: 0.85, roughness: 0.42, clearcoat: 0.2 }), 0.35);
-          this.mats.push(can);
-          extra.build({ can }, { cast: false, receive: false }).forEach((m) => holder.add(m));
-          this.muzzleZ = box2.min.z - (id === "ghost" ? 0.24 : 0.1);
-        } else this.muzzleZ = box2.min.z;
-        this.flash.position.set(0, 0.004, this.muzzleZ - 0.06);
-        this.flashLight.position.set(0, 0, this.muzzleZ);
-        // glint sits on the objective lens (front of the transmissive glass)
-        let lens: THREE.Box3 | null = null;
-        holder.traverse((n) => {
-          if (n instanceof THREE.Mesh && n.material === glassMat) {
-            const b = new THREE.Box3().setFromObject(n);
-            if (!lens || b.min.z < lens.min.z) lens = b;
-          }
-        });
-        const lb = lens as THREE.Box3 | null;
-        if (lb) this.glint.position.set((lb.min.x + lb.max.x) / 2, (lb.min.y + lb.max.y) / 2, lb.min.z - 0.004);
-        else this.glint.position.set(0, box2.max.y - 0.025, box2.min.z + (box2.max.z - box2.min.z) * 0.42);
-        this.meshes.forEach((m) => (m.visible = false));
-        this.bolt.visible = false;
-        this.gun.add(holder);
-        this.photo = holder;
-        void brass;
-      })
-      .catch(() => {
-        /* procedural rifle stays */
-      });
-  }
+  private lensPos = new THREE.Vector3();
+  private boltZ0 = 0.1;
+  private semiAuto = false;
 
   // ------------------------------------------------ gloved hands (1 draw)
   private buildHands() {
@@ -300,15 +117,15 @@ export class RifleView {
     add(finger(0.045), -0.02, -0.055, 0.105, Math.PI / 2 - 0.2, 0, 0); // trigger finger
     add(finger(0.04), 0.03, -0.045, 0.15, 0.4, 0, -0.5); // thumb over the stock
     add(new THREE.CylinderGeometry(0.034, 0.042, 0.32, 12), 0.03, -0.17, 0.34, 1.05, 0, 0.15); // sleeve
-    // left hand cupping the forend
-    add(new THREE.CapsuleGeometry(0.03, 0.055, 4, 10).scale(1, 0.75, 1), 0.0, -0.06, -0.3, Math.PI / 2, 0, 0.2);
-    for (let k = 0; k < 4; k++) add(finger(0.032), 0.028, -0.035, -0.33 + k * 0.018, 0, 0, 0.5);
-    add(finger(0.035), -0.03, -0.03, -0.29, 0.2, 0, -0.6);
-    add(new THREE.CylinderGeometry(0.036, 0.044, 0.4, 12), -0.05, -0.2, -0.16, -0.9, 0, -0.45);
+    // (support hand rests on the rear monopod, out of frame — like the concept shot)
     const merged = mergeGeometries(parts, false);
     parts.forEach((g) => g.dispose());
     if (!merged) return;
-    const glove = withHeat(new THREE.MeshPhysicalMaterial({ color: "#2b2d2a", roughness: 0.78, metalness: 0, sheen: 0.6, sheenRoughness: 0.6, sheenColor: new THREE.Color("#6b6f66") }), 0.85);
+    const tan = this.semiAuto;
+    const glove = withHeat(
+      new THREE.MeshPhysicalMaterial({ color: tan ? "#7d6a4f" : "#2b2d2a", roughness: 0.82, metalness: 0, sheen: 0.7, sheenRoughness: 0.55, sheenColor: new THREE.Color(tan ? "#b59f7c" : "#6b6f66") }),
+      0.85,
+    );
     this.mats.push(glove);
     this.geos.push(merged);
     this.hands = new THREE.Mesh(merged, glove);
@@ -361,8 +178,6 @@ export class RifleView {
 
   /** swap the procedural rifle for a loaded GLB (barrel along -Z) */
   useModel(model: THREE.Group) {
-    this.customLoaded = true;
-    if (this.photo) this.photo.visible = false;
     this.meshes.forEach((m) => (m.visible = false));
     model.position.z -= 0.3;
     this.gun.add(model);
@@ -461,14 +276,9 @@ export class RifleView {
       const f = this.cycleT / this.cycleDur;
       const lift = f < 0.2 ? f / 0.2 : f > 0.8 ? 1 - (f - 0.8) / 0.2 : 1;
       const back = f < 0.2 ? 0 : f < 0.5 ? (f - 0.2) / 0.3 : f < 0.8 ? 1 - (f - 0.5) / 0.3 : 0;
-      this.bolt.rotation.z = lift * 1.1;
-      this.bolt.position.z = 0.1 + back * 0.09;
+      this.bolt.rotation.z = this.semiAuto ? 0 : lift * 1.1;
+      this.bolt.position.z = this.boltZ0 + (this.semiAuto ? Math.min(1, back * 2.5) * 0.05 : back * 0.09);
       if (this.glbBolt) this.glbBolt.rotation.z = lift * 1.1;
-      // photoscanned bolt: rotate up about the bore, slide back (model -X)
-      for (const b of this.photoBolts) {
-        b.node.rotation.set(b.rot.x + lift * 1.05, b.rot.y, b.rot.z);
-        b.node.position.set(b.pos.x - back * 0.085, b.pos.y, b.pos.z);
-      }
       if (back > 0.9 && !this.ejected) {
         this.ejected = true;
         this.eject();
@@ -476,11 +286,7 @@ export class RifleView {
       if (f >= 1) {
         this.cycleT = -1;
         this.bolt.rotation.z = 0;
-        this.bolt.position.z = 0.1;
-        for (const b of this.photoBolts) {
-          b.node.rotation.copy(b.rot);
-          b.node.position.copy(b.pos);
-        }
+        this.bolt.position.z = this.boltZ0;
       }
     }
     // flash
@@ -504,9 +310,6 @@ export class RifleView {
   }
 
   dispose() {
-    this.photo?.traverse((n) => {
-      if (n instanceof THREE.Mesh) n.geometry.dispose();
-    });
     if (this.glbModel) {
       this.glbModel.traverse((n) => {
         if (n instanceof THREE.Mesh) {

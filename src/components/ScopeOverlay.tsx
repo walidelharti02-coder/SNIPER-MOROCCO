@@ -38,8 +38,23 @@ export default function ScopeOverlay({ hud, width, height }: { hud: HudState; wi
             <stop offset="35%" stopColor="rgba(255,255,255,0)" />
           </linearGradient>
         </defs>
-        {/* black housing with circular cut-out */}
-        <path d={`M0 0H${width}V${height}H0Z M${cx - R} ${cy} a${R} ${R} 0 1 0 ${R * 2} 0 a${R} ${R} 0 1 0 ${-R * 2} 0Z`} fill="#030303" fillRule="evenodd" />
+        {/* eyepiece: blurred world outside, rubber eye-cup + metal bezel rings */}
+        <radialGradient id="cup" cx="50%" cy="50%" r="50%">
+          <stop offset={`${(R / (R * 1.32)) * 100}%`} stopColor="#050505" />
+          <stop offset={`${(R * 1.06 / (R * 1.32)) * 100}%`} stopColor="#1c1c1e" />
+          <stop offset={`${(R * 1.2 / (R * 1.32)) * 100}%`} stopColor="#0b0b0c" />
+          <stop offset="100%" stopColor="rgba(10,10,10,0)" />
+        </radialGradient>
+        <path d={`M0 0H${width}V${height}H0Z M${cx - R} ${cy} a${R} ${R} 0 1 0 ${R * 2} 0 a${R} ${R} 0 1 0 ${-R * 2} 0Z`} fill="rgba(0,0,0,0.28)" fillRule="evenodd" />
+        <circle cx={cx} cy={cy} r={R * 1.16} fill="none" stroke="url(#cup)" strokeWidth={R * 0.34} />
+        <circle cx={cx} cy={cy} r={R * 1.005} fill="none" stroke="#2c2d30" strokeWidth={4} />
+        <circle cx={cx} cy={cy} r={R * 1.03} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={1.5} />
+        {Array.from({ length: 72 }, (_, k) => {
+          const a = (k / 72) * Math.PI * 2;
+          const r1 = R * 1.2;
+          const r2 = R * 1.27;
+          return <line key={k} x1={cx + Math.cos(a) * r1} y1={cy + Math.sin(a) * r1} x2={cx + Math.cos(a) * r2} y2={cy + Math.sin(a) * r2} stroke="rgba(255,255,255,0.06)" strokeWidth={2} />;
+        })}
         <circle cx={cx} cy={cy} r={R} fill="url(#lens)" />
         <circle cx={cx} cy={cy} r={R} fill="url(#glare)" />
         <circle cx={cx} cy={cy} r={R} fill="none" stroke="#1d1d1d" strokeWidth={10} />
