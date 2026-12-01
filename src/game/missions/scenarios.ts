@@ -15,7 +15,7 @@ import { Barrels, createVehicleMaterials, Floodlights, Transformer, Vehicle, typ
 import { MergeBuilder, type StaticWorld } from "../world/structures";
 import { buildTerrain, upgradeTerrain } from "../world/terrain";
 import { applyPBR, upgradeInstanced, type PropName } from "../graphics/assetLibrary";
-import { FogWisps, LightShafts, ShoreFoam } from "../effects/atmosphere";
+import { FogWisps, LightShafts } from "../effects/atmosphere";
 import { floodTower, stsCrane, WetStreaks } from "../world/harbour";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
@@ -453,10 +453,8 @@ class TangierPort extends BaseScenario {
     const waterMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(3000, 2000, 200, 130).rotateX(-Math.PI / 2)), this.waterMat);
     waterMesh.position.set(0, -1, -1262);
     this.add(waterMesh);
-    const foam = this.track(new ShoreFoam(-450, 450, -262.5, 11, -0.8));
-    this.add(foam.mesh);
+    // (no foam strip: seen from the quay it read as solid white bands)
     this.animated.push((_dt, t) => {
-      foam.update(t);
       (this.waterMat.userData.uTime as { value: number }).value = t;
     });
     this.animated.push((_dt, t) => this.normal.offset.set(t * 0.014, t * 0.009));
