@@ -756,7 +756,7 @@ class MerzougaKasbah extends BaseScenario {
 
     // dry desert scrub
     const scrub: { p: THREE.Vector3; yaw: number }[] = [];
-    for (let k = 0; k < 160; k++) {
+    for (let k = 0; k < 100; k++) {
       const x = (pr() - 0.5) * 700;
       const z = -180 - pr() * 480;
       scrub.push({ p: v3(x, height(x, z) - 0.1, z), yaw: pr() * 6 });

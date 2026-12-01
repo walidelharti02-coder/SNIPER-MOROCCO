@@ -76,8 +76,8 @@ def run(model, cells):
     print(model, "->", total, "verts", len(blob) // 1024, "KB")
 
 import sys
-JOBS = [("namaqualand_boulder_02", 22), ("concrete_road_barrier", 34), ("wooden_military_crate", 40), ("portable_searchlight", 48), ("barrel_03", 64),
-        ("rock_face_01", 110), ("boulder_01", 44), ("shrub_04", 30)]
+JOBS = [("namaqualand_boulder_02", 10), ("concrete_road_barrier", 14), ("wooden_military_crate", 40), ("portable_searchlight", 48), ("barrel_03", 64),
+        ("rock_face_01", 110), ("boulder_01", 44), ("shrub_04", 13)]
 only = sys.argv[1:]
 for model, cells in JOBS:
     if not only or model in only:

@@ -601,7 +601,7 @@ export const ATMOS: Record<string, AtmosPreset> = {
   // harbour mist sliding over the black water
   tangier: { density: 0.0022, falloff: 0.05, base: 0, skyHaze: 0.45, scatter: 0.35, bank: 0.006, bankScale: 0.01, bankBase: -2, bankTop: 12, bankDist: 1200, bankWind: [0.012, 0.004], bankColor: "#24303c", ao: 0.75 },
   // clouds rolling through the valley below the sniper ledge
-  atlas: { density: 0.00045, falloff: 0.006, base: 0, skyHaze: 0.35, scatter: 0.5, bank: 0.0022, bankScale: 0.0036, bankBase: 95, bankTop: 185, bankDist: 2600, bankWind: [0.006, 0.0015], bankColor: "#d6dade", ao: 0.65 },
+  atlas: { density: 0.0003, falloff: 0.006, base: 0, skyHaze: 0.35, scatter: 0.5, bank: 0.0016, bankScale: 0.0036, bankBase: 95, bankTop: 185, bankDist: 1500, bankWind: [0.006, 0.0015], bankColor: "#d6dade", ao: 0.65 },
   // sand-laden air, warm in-scatter toward the setting sun
   merzouga: { density: 0.004, falloff: 0.03, base: 0, skyHaze: 0.75, scatter: 1.1, bank: 0.01, bankScale: 0.006, bankBase: -2, bankTop: 22, bankDist: 1500, bankWind: [0.03, 0.01], bankColor: "#c48a52", ao: 0.6 },
   // storm haze over the rooftops

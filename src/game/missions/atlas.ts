@@ -241,16 +241,17 @@ export class AtlasValley extends BaseScenario {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.yaw);
       bInst.setMatrixAt(i, m4.compose(b.p, q, new THREE.Vector3(scales[i], scales[i] * 0.8, scales[i])));
     });
-    this.instancedRocks(260, (_i, r) => {
+    const scree = this.instancedRocks(180, (_i, r) => {
       const x = (r() - 0.5) * 1700;
       const z = -120 - r() * 1600;
       const [d] = sampleRoad(x, z);
       if (d < 12) return null;
       return v3(x, height(x, z) - 0.6, z);
     }, "#8a847a", [1.5, 7]);
+    scree.castShadow = false; // distant scree: no shadow pass (vertex budget)
 
     // ---------------------------------------------------------- scrub (decimated photoscan, instanced)
-    const n = Math.floor(900 * quality.particles) + 200;
+    const n = Math.floor(520 * quality.particles) + 140;
     const shrubs: { p: THREE.Vector3; yaw: number }[] = [];
     const sr = makeRng(91);
     for (let tries = 0; tries < n * 4 && shrubs.length < n; tries++) {
